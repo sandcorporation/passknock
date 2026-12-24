@@ -1,0 +1,10 @@
+{
+  "name": "@passknock/e2e",
+  "private": true,
+  "type": "module",
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@passknock/protocol": "workspace:*",
+    "@passknock/server": "workspace:*"
+  }
+}

@@ -1,0 +1,229 @@
+import { randomUUID } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { chromium, devices, expect, test as base, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import { deviceIdOf } from '@passknock/protocol';
+import { startFakeOidc } from '../server/test/fake-oidc.ts';
+import { deviceKeyOf, matchAndApprove, openSettings, registerPhone, startPairing, type BrowserDevice } from './devices.ts';
+import { startServer, type ServerProcess } from './server-process.ts';
+import { startSite, type Site } from './site/server.ts';
+
+const EXTENSION = fileURLToPath(new URL('../extension/dist', import.meta.url));
+/** 시간당 10건 제한에 닿기 전에 서버를 다시 띄운다. 시험 하나가 이보다 많이 만들지 않는다. */
+const OPENED_PER_SERVER = 5;
+
+export interface LoginState {
+  id: string;
+  status: string;
+  reason?: string;
+}
+
+interface Rig {
+  server: ServerProcess;
+  site: Site;
+  databasePath: string;
+  /** 첫 휴대폰이 쓴 설치 코드 */
+  installCode: string;
+  /** 첫 휴대폰 화면에서 만든 에이전트 토큰 */
+  token: string;
+  /** MCP 서버가 에이전트에게 준 응답 원문 */
+  transcript: string[];
+  /** 확장이 올라간 브라우저. 여기에 연 탭이 AI 탭이다. */
+  context: BrowserContext;
+  /** 확장의 서비스 워커 */
+  extension: Worker;
+  phone: Page;
+  keys: { phone: BrowserDevice; extension: BrowserDevice };
+  /** 저장소가 빈 새 휴대폰 화면 */
+  newPhone(): Promise<Page>;
+  /** MCP 도구를 부르고 구조화된 결과를 준다. */
+  mcp(tool: string, args: Record<string, string>): Promise<LoginState>;
+  /** 서버를 다시 띄우고 확장이 스스로 붙을 때까지 */
+  restart(): Promise<void>;
+  /** 지금 서버가 확장에 보낸 요청의 수 */
+  opened(): number;
+}
+
+export interface Stack extends Rig {
+  /** 이 시험만 쓰는 호스트의 로그인 주소. 쉬기와 확인한 호스트가 시험끼리 섞이지 않는다. */
+  address(subdomain?: string): { url: string; host: string; domain: string };
+}
+
+export async function connectAgent(serverUrl: string, token: string, transcript?: string[]) {
+  const client = new Client({ name: 'e2e', version: '0' });
+  const transport = new StreamableHTTPClientTransport(new URL('/mcp', serverUrl), {
+    requestInit: { headers: { authorization: `Bearer ${token}` } },
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      transcript?.push(`${JSON.stringify([...response.headers])}\n${await response.clone().text()}`);
+      return response;
+    },
+  });
+  await client.connect(transport);
+  return client;
+}
+
+/** 휴대폰 화면에서 에이전트 토큰을 만들고 대기 탭으로 돌아온다. */
+export async function createToken(phone: Page, name: string): Promise<string> {
+  await phone.getByRole('button', { name: '토큰' }).click();
+  await phone.getByLabel('에이전트 이름').fill(name);
+  await phone.getByRole('button', { name: '만들기' }).click();
+  const token = await phone.getByLabel('토큰', { exact: true }).inputValue();
+  await phone.getByRole('button', { name: '대기' }).click();
+  return token;
+}
+
+/**
+ * 확장이 다시 붙기 전에 두는 간격(0.5초부터 두 배)의 타이머를 붙잡아 둔다. 20초 신호와 긴 타이머는 그대로다.
+ * 돌려준 함수는 원래대로 되돌리고, 붙잡은 다시 붙기를 바로 부른다. 서버가 뜬 뒤에 한 번만 붙어
+ * 실패가 쌓인 웹소켓을 크롬이 늦추지 않는다.
+ */
+async function holdReconnect(extension: Worker): Promise<() => Promise<void>> {
+  await extension.evaluate(() => {
+    const real = globalThis.setTimeout;
+    const held = new Promise<() => void>((resolve) => {
+      const holding = (run: () => void, ms = 0) => (ms >= 500 && ms < 20_000 ? void resolve(run) : real(run, ms));
+      Object.assign(globalThis, { setTimeout: holding });
+    });
+    Object.assign(globalThis, {
+      releaseReconnect: async () => {
+        const run = await held;
+        globalThis.setTimeout = real;
+        run();
+      },
+    });
+  });
+  return () => extension.evaluate(() => (globalThis as unknown as { releaseReconnect(): Promise<void> }).releaseReconnect());
+}
+
+/** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 짝짓기는 화면으로 한다. */
+async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: string[] = []): Promise<void> {
+  const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
+  const databasePath = join(directory, 'passknock.db');
+  const site = await startSite();
+  const oidc = await startFakeOidc();
+  const server = await startServer(databasePath, {
+    PASSKNOCK_OIDC_ISSUER: oidc.issuer,
+    PASSKNOCK_OIDC_CLIENT_ID: oidc.clientId,
+    PASSKNOCK_OIDC_CLIENT_SECRET: oidc.clientSecret,
+    PASSKNOCK_ALLOWED_USERS: oidc.user.sub,
+  });
+  const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
+    channel: 'chromium',
+    ignoreDefaultArgs,
+    args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
+  });
+  const phoneBrowser = await chromium.launch();
+  const extension = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
+  const newPhone = async () => (await phoneBrowser.newContext(devices['Pixel 7'])).newPage();
+  const phone = await newPhone();
+
+  // 첫 휴대폰은 화면에서 로그인하고 서버가 낸 설치 코드로 등록한다.
+  const installCode = /설치 코드: (\S+)/.exec(server.logs.join('\n'))![1]!;
+  await registerPhone(phone, server.url, installCode);
+  const settings = await context.newPage();
+  await openSettings(extension, settings);
+  await startPairing(settings, server.url);
+  await matchAndApprove(settings, phone);
+  await expect(settings.getByText(`짝지음: ${server.url}`)).toBeVisible();
+  await settings.close();
+  const keys = { phone: await deviceKeyOf(phone), extension: await deviceKeyOf(extension) };
+  const connected = `extension connected ${await deviceIdOf(keys.extension.publicKey)}`;
+  await server.logged(connected);
+
+  const token = await createToken(phone, 'e2e-agent');
+  const transcript: string[] = [];
+  const agent = await connectAgent(server.url, token, transcript);
+  let opened = 0;
+  await use({
+    server,
+    site,
+    databasePath,
+    installCode,
+    token,
+    transcript,
+    context,
+    extension,
+    phone,
+    keys,
+    newPhone,
+    async mcp(tool, args) {
+      const result = await agent.callTool({ name: tool, arguments: args });
+      const state = result.structuredContent as LoginState;
+      if (tool === 'request_login' && state.status === 'pending') opened++;
+      return state;
+    },
+    async restart() {
+      const from = server.logs.length;
+      const reconnect = await holdReconnect(extension);
+      await server.restart();
+      opened = 0;
+      await reconnect();
+      await server.logged(connected, from);
+    },
+    opened: () => opened,
+  });
+
+  await agent.close();
+  await phoneBrowser.close();
+  await context.close();
+  await server.stop();
+  await site.close();
+  await oidc.close();
+  await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+}
+
+/** 시험 하나가 쓰는 주소를 붙이고, 끝나면 그 시험이 만든 요청을 거둔다. */
+async function withStack(rig: Rig, use: (stack: Stack) => Promise<void>): Promise<void> {
+  if (rig.opened() >= OPENED_PER_SERVER) await rig.restart();
+  const label = `t-${randomUUID().slice(0, 8)}`;
+  const made: string[] = [];
+  await use({
+    ...rig,
+    address(subdomain = 'login') {
+      const url = new URL('/a/', rig.site.origin(`${subdomain}.${label}.localhost`));
+      return { url: url.href, host: url.host, domain: `${label}.localhost` };
+    },
+    async mcp(tool, args) {
+      const state = await rig.mcp(tool, args);
+      if (tool === 'request_login') made.push(state.id);
+      return state;
+    },
+  });
+  // 열린 요청이 남으면 다음 시험이 busy 가 된다.
+  for (const id of made) await rig.mcp('cancel_login', { id });
+}
+
+export const test = base.extend<{ stack: Stack; freshStack: Stack; cachingStack: Stack }, { rig: Rig }>({
+  rig: [
+    // Playwright 는 첫 인자가 객체 분해 꼴이어야 한다.
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig(use),
+    { scope: 'worker', timeout: 10_000 },
+  ],
+
+  stack: async ({ rig }, use) => withStack(rig, use),
+
+  /** 휴대폰 목록이나 짝짓기를 어지럽히는 시험은 제 것을 따로 띄운다. */
+  freshStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use)),
+    { timeout: 10_000 },
+  ],
+
+  /**
+   * 뒤로 가기 캐시를 켠 브라우저. Playwright 는 끄지만 사용자의 크롬은 켜 두어,
+   * 넘어간 문서에 넣은 호출이 답 없이 매달린다.
+   */
+  cachingStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), ['--disable-back-forward-cache']),
+    { timeout: 10_000 },
+  ],
+});
+
+export { expect };

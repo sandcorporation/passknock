@@ -1,0 +1,24 @@
+{
+  "name": "@passknock/server",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./db": "./src/db.ts",
+    "./auth": "./src/auth.ts"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "@passknock/protocol": "workspace:*",
+    "ipaddr.js": "^2.5.0",
+    "openid-client": "^6.9.1",
+    "web-push": "^4.0.0",
+    "ws": "^8.23.4",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/web-push": "^3.6.4",
+    "@types/ws": "^8.18.2",
+    "http_ece": "1.2.1",
+    "jose": "^6.3.1"
+  }
+}

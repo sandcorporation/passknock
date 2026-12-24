@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>passknock</title>
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101216" media="(prefers-color-scheme: dark)" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/app.css" />
+  </head>
+  <body>
+    <nav hidden>
+      <button type="button" data-tab="pending" aria-current>대기</button>
+      <button type="button" data-tab="devices">기기</button>
+      <button type="button" data-tab="tokens">토큰</button>
+      <button type="button" data-tab="history">기록</button>
+      <button type="button" data-tab="settings">설정</button>
+    </nav>
+    <section id="pairing"></section>
+    <main id="app"></main>
+    <p id="notice" role="status"></p>
+    <p id="offline" role="status" hidden>서버에 연결할 수 없습니다</p>
+    <div id="screen"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

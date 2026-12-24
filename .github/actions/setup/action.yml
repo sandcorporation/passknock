@@ -1,0 +1,58 @@
+name: setup
+description: Node·pnpm·의존성 설치와 캐시. 캐시 저장은 main 에서만 한다.
+inputs:
+  playwright:
+    default: 'false'
+  save-cache:
+    default: 'false'
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: 24
+        package-manager-cache: false
+    - id: corepack
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/node/corepack
+        key: corepack-${{ runner.os }}-${{ hashFiles('package.json') }}
+    - shell: bash
+      env:
+        CACHED: ${{ steps.corepack.outputs.cache-hit }}
+      run: |
+        if [ "$CACHED" = true ]; then echo COREPACK_ENABLE_NETWORK=0 >> "$GITHUB_ENV"; export COREPACK_ENABLE_NETWORK=0; fi
+        corepack enable
+        timeout 30 corepack install
+        echo "PNPM_STORE=$(pnpm store path --silent)" >> "$GITHUB_ENV"
+    - id: store
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.PNPM_STORE }}
+        key: pnpm-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+    - shell: bash
+      run: pnpm install --frozen-lockfile
+    - id: browsers
+      if: inputs.playwright == 'true'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: playwright-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml') }}
+    - if: inputs.playwright == 'true'
+      shell: bash
+      run: pnpm exec playwright install --with-deps chromium
+    - if: inputs.save-cache == 'true' && steps.corepack.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/node/corepack
+        key: ${{ steps.corepack.outputs.cache-primary-key }}
+    - if: inputs.save-cache == 'true' && steps.store.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ env.PNPM_STORE }}
+        key: ${{ steps.store.outputs.cache-primary-key }}
+    - if: inputs.save-cache == 'true' && inputs.playwright == 'true' && steps.browsers.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.cache/ms-playwright
+        key: ${{ steps.browsers.outputs.cache-primary-key }}

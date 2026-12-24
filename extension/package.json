@@ -1,0 +1,8 @@
+{
+  "name": "@passknock/extension",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@passknock/protocol": "workspace:*"
+  }
+}

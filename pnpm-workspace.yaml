@@ -1,0 +1,7 @@
+packages:
+  - protocol
+  - server
+  - extension
+  - e2e
+allowBuilds:
+  esbuild: true
