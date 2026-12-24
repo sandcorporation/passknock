@@ -29,7 +29,9 @@ trap cleanup EXIT
 compose up -d "$build" --wait --wait-timeout 60
 test "$(compose exec -T passknock id -u)" != 0
 curl -fsS -o /dev/null "http://127.0.0.1:$port/"
-curl -fsS -o /dev/null "http://127.0.0.1:$port/app.js"
+for path in app.js sw.js app.css manifest.webmanifest icon-192.png icon-512.png apple-touch-icon.png; do
+  curl -fsS -o /dev/null "http://127.0.0.1:$port/$path"
+done
 in_app "db.addAgentToken('smoke', 'smoke', 'smoke', 0)"
 before=$(compose ps -q passknock)
 compose up -d --no-build --force-recreate --wait --wait-timeout 60

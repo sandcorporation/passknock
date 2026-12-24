@@ -1,4 +1,4 @@
-// 대기 옆의 화면: 기기, 토큰, 기록. 볼 때마다 새로 읽는다.
+// 대기 옆의 화면: 기기, 토큰, 기록, 설정. 볼 때마다 새로 읽는다.
 import {
   CreatedToken,
   deviceCall,
@@ -11,6 +11,7 @@ import {
 } from '@passknock/protocol';
 import type { DeviceKey } from '@passknock/protocol/keystore';
 import { element } from './form.ts';
+import { isOn, sendTest, serverKey, turnOff, turnOn, unavailable } from './push.ts';
 
 const STATUS: Record<LoginStatus, string> = {
   pending: '대기',
@@ -155,7 +156,49 @@ async function records(screen: Screen): Promise<void> {
   fill(list, rows, '기록 없음');
 }
 
-const SCREENS = { devices, tokens, history: records };
+async function settings(screen: Screen): Promise<void> {
+  const state = element('p');
+  const toggle = element('button');
+  const test = element('button', '시험 알림');
+  toggle.type = test.type = 'button';
+  test.className = 'secondary';
+
+  const reason = unavailable();
+  if (reason) {
+    state.textContent = reason;
+    screen.root.prepend(state);
+    return;
+  }
+  // 누른 뒤에 받아 오면 권한을 물을 때 사용자의 동작이 끊길 수 있다.
+  const publicKey = await serverKey(screen.key);
+  let on = await isOn();
+
+  const show = () => {
+    state.textContent = unavailable() ?? (on ? '알림 켜짐' : '알림 꺼짐');
+    toggle.textContent = on ? '알림 끄기' : '알림 켜기';
+    toggle.className = on ? 'secondary' : '';
+    test.hidden = !on;
+  };
+  toggle.addEventListener('click', () => {
+    const change = async () => {
+      if (on) await turnOff(screen.key);
+      on = on ? false : await turnOn(screen.key, publicKey);
+      show();
+    };
+    attempt(screen, '알림을 바꾸지 못했습니다', change, toggle);
+  });
+  test.addEventListener('click', () => {
+    const send = async () => {
+      if (!(await sendTest(screen.key))) throw new Error('push');
+      screen.notice.textContent = '보냈습니다';
+    };
+    attempt(screen, '보내지 못했습니다', send, test);
+  });
+  show();
+  screen.root.prepend(state, toggle, test);
+}
+
+const SCREENS = { devices, tokens, history: records, settings };
 const isScreen = (tab: string): tab is keyof typeof SCREENS => tab in SCREENS;
 
 /** `pending` 은 대기 화면의 요소다. 다른 탭을 보는 동안 숨긴다. */
@@ -180,6 +223,7 @@ export function tabBar(nav: HTMLElement, pending: HTMLElement[], container: HTML
   for (const button of buttons) button.addEventListener('click', () => select(button.dataset.tab ?? ''));
   return {
     show: () => void (nav.hidden = false),
+    openPending: () => select('pending'),
     hide: () => {
       select('pending');
       nav.hidden = true;

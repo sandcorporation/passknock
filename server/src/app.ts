@@ -10,6 +10,9 @@ import { manageApi } from './manage-api.ts';
 import { pairingApi } from './pairing-api.ts';
 import { Pairings } from './pairing.ts';
 import { phoneApi } from './phone-api.ts';
+import { pushApi } from './push-api.ts';
+import { httpsTransport, type PushTransport } from './push-transport.ts';
+import { createPush } from './push.ts';
 import { LoginRequests } from './requests.ts';
 import { revocation } from './revocation.ts';
 import { webFiles } from './static.ts';
@@ -22,6 +25,8 @@ export interface AppOptions {
   oidc?: OidcConfig;
   clock?: Clock;
   log?: (line: string) => void;
+  /** 푸시 서비스로 나가는 길. 시험은 가짜를 넣는다. */
+  pushTransport?: PushTransport;
 }
 
 export interface App {
@@ -30,9 +35,18 @@ export interface App {
   close(): Promise<void>;
 }
 
-export function createApp({ db, publicUrl, oidc, clock = systemClock, log = () => {} }: AppOptions): App {
+export function createApp({
+  db,
+  publicUrl,
+  oidc,
+  clock = systemClock,
+  log = () => {},
+  pushTransport = httpsTransport(),
+}: AppOptions): App {
   const auth: DeviceAuth = { db, clock, audience: new URL(publicUrl).origin };
   const link = new ExtensionLink(auth, log);
+  const closing = new AbortController();
+  const push = createPush({ db, audience: auth.audience, clock, transport: pushTransport, log, closing: closing.signal });
   const requests = new LoginRequests(clock, link, ({ agentId, host, status }) => {
     // 만료 타이머에서도 불린다. 여기서 던지면 프로세스가 끝난다.
     try {
@@ -40,14 +54,13 @@ export function createApp({ db, publicUrl, oidc, clock = systemClock, log = () =
     } catch (error) {
       log(`history write failed ${error instanceof Error ? error.name : 'unknown'}`);
     }
-  });
+  }, () => push.ring());
   link.bind(requests);
 
   const mcp = mcpHandler(db, requests);
   const pairings = new Pairings(clock);
   const pairing = pairingApi(auth, pairings);
-  const api = phoneApi(auth, requests, manageApi(auth, revocation(db, requests, link)), pairing);
-  const closing = new AbortController();
+  const api = phoneApi(auth, requests, manageApi(auth, revocation(db, requests, link)), pairing, pushApi(db, push));
   const login = oidc && webLogin(auth, oidc, log, closing.signal);
 
   const server = createServer((req, res) => {

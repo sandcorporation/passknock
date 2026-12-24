@@ -2,25 +2,14 @@
 <html lang="ko">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>passknock</title>
-    <style>
-      body { font: 16px system-ui; margin: 0; padding: 24px; max-width: 480px; }
-      h1 { font-size: 28px; overflow-wrap: anywhere; margin-bottom: 4px; }
-      .host { overflow-wrap: anywhere; margin-top: 0; }
-      label { display: block; margin: 16px 0 4px; }
-      input, button { box-sizing: border-box; width: 100%; font: inherit; padding: 12px; }
-      button { margin-top: 24px; }
-      .code { font-size: 40px; font-variant-numeric: tabular-nums; text-align: center; }
-      button.secondary { margin-top: 8px; }
-      [hidden] { display: none; }
-      nav { display: flex; gap: 8px; margin-bottom: 24px; }
-      nav button { margin: 0; padding: 8px; }
-      nav button[aria-current] { font-weight: 700; }
-      ul { list-style: none; margin: 24px 0 0; padding: 0; }
-      li { border-top: 1px solid #ccc; padding: 12px 0; overflow-wrap: anywhere; }
-      li button { margin-top: 8px; }
-    </style>
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#101216" media="(prefers-color-scheme: dark)" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="icon" href="/icon-192.png" />
+    <link rel="stylesheet" href="/app.css" />
   </head>
   <body>
     <nav hidden>
@@ -28,6 +17,7 @@
       <button type="button" data-tab="devices">기기</button>
       <button type="button" data-tab="tokens">토큰</button>
       <button type="button" data-tab="history">기록</button>
+      <button type="button" data-tab="settings">설정</button>
     </nav>
     <section id="pairing"></section>
     <main id="app"></main>

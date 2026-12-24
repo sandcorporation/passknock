@@ -67,10 +67,19 @@ export class LoginRequests {
   readonly #gateway: ExtensionGateway;
   readonly #ended: (request: Ended) => void;
 
-  constructor(clock: Clock, gateway: ExtensionGateway, ended: (request: Ended) => void = () => {}) {
+  /** 휴대폰에 보일 요청이 새로 생겼다. */
+  readonly #ring: () => void;
+
+  constructor(
+    clock: Clock,
+    gateway: ExtensionGateway,
+    ended: (request: Ended) => void = () => {},
+    ring: () => void = () => {},
+  ) {
     this.#clock = clock;
     this.#gateway = gateway;
     this.#ended = ended;
+    this.#ring = ring;
   }
 
   create(agentId: string, url: string, pc?: string): LoginState {
@@ -133,6 +142,8 @@ export class LoginRequests {
       request.host = URL.parse(signed.bundle.origin)?.host || request.host;
       if (this.#cooling(request.host)) return this.#end(request, 'denied', 'cooldown');
       request.signed = signed;
+      // 다시 올린 요청(다음 화면)에는 울리지 않는다.
+      this.#ring();
     }
     this.#changed();
   }

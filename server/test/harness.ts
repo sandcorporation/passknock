@@ -17,7 +17,7 @@ import {
   type ServerMessage,
 } from '@passknock/protocol';
 import { WebSocket } from 'ws';
-import { createApp } from '../src/app.ts';
+import { createApp, type AppOptions } from '../src/app.ts';
 import { createAgentToken } from '../src/auth.ts';
 import type { Clock } from '../src/clock.ts';
 import { Database } from '../src/db.ts';
@@ -67,14 +67,14 @@ export async function device(): Promise<TestDevice> {
   return { ...pair, deviceId: await deviceIdOf(pair.publicKey) };
 }
 
-export async function startApp() {
+export async function startApp(options: Pick<AppOptions, 'pushTransport' | 'log'> = {}) {
   const time = fakeClock();
   const db = new Database(':memory:');
   const phone = await device();
   const extension = await device();
   await db.addDevice('phone', phone.publicKey, time.clock.now());
   await db.addDevice('extension', extension.publicKey, time.clock.now());
-  const app = createApp({ db, publicUrl: PUBLIC_URL, clock: time.clock });
+  const app = createApp({ db, publicUrl: PUBLIC_URL, clock: time.clock, ...options });
   await once(app.server.listen(0), 'listening');
   const base = `127.0.0.1:${(app.server.address() as AddressInfo).port}`;
   const agents: Client[] = [];

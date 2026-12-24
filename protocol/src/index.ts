@@ -8,6 +8,7 @@ export * from './join.ts';
 export * from './keys.ts';
 export * from './messages.ts';
 export * from './pairing.ts';
+export * from './push.ts';
 export * from './request.ts';
 export * from './status.ts';
 export * from './version.ts';

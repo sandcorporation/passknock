@@ -9,6 +9,17 @@ export interface Device {
   publicKey: string;
 }
 
+export interface PushSubscriptionRow {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+export interface VapidKeys {
+  publicKey: string;
+  privateKey: string;
+}
+
 export interface Listed {
   id: string;
   createdAt: number;
@@ -46,6 +57,17 @@ const SCHEMA = `
   CREATE TABLE IF NOT EXISTS api_nonces (
     nonce TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS push_keys (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    public_key TEXT NOT NULL,
+    private_key TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS push_subscriptions (
+    device_id TEXT PRIMARY KEY REFERENCES devices (id) ON DELETE CASCADE,
+    endpoint TEXT NOT NULL UNIQUE,
+    p256dh TEXT NOT NULL,
+    auth TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS install_code (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -148,6 +170,47 @@ export class Database {
     // 그 기기가 서명한 보증은 남긴다. 휴대폰을 바꾼 뒤에도 아직 받지 못한 기기가 새 휴대폰을 고정할 수 있어야 한다.
     this.#db.prepare('DELETE FROM vouchers WHERE to_id = ? OR subject_id = ?').run(id, id);
     return this.#db.prepare('DELETE FROM devices WHERE id = ?').run(id).changes === 1;
+  }
+
+  /** 처음이면 `generate` 로 만들어 둔다. */
+  pushKeys(generate: () => VapidKeys): VapidKeys {
+    return this.transaction(() => {
+      const row = this.#db.prepare('SELECT public_key, private_key FROM push_keys').get();
+      if (row) return { publicKey: row.public_key as string, privateKey: row.private_key as string };
+      const keys = generate();
+      this.#db.prepare('INSERT INTO push_keys (id, public_key, private_key) VALUES (1, ?, ?)').run(keys.publicKey, keys.privateKey);
+      return keys;
+    });
+  }
+
+  /** 기기마다 하나. 같은 주소를 쓰던 구독은 밀려난다. */
+  putPushSubscription(deviceId: string, { endpoint, p256dh, auth }: PushSubscriptionRow): void {
+    this.#db
+      .prepare('INSERT OR REPLACE INTO push_subscriptions (device_id, endpoint, p256dh, auth) VALUES (?, ?, ?, ?)')
+      .run(deviceId, endpoint, p256dh, auth);
+  }
+
+  pushSubscription(deviceId: string): PushSubscriptionRow | undefined {
+    return this.pushSubscriptions(deviceId)[0];
+  }
+
+  pushSubscriptions(deviceId?: string): PushSubscriptionRow[] {
+    const query = this.#db.prepare(
+      'SELECT endpoint, p256dh, auth FROM push_subscriptions WHERE ?1 IS NULL OR device_id = ?1',
+    );
+    return query.all(deviceId ?? null).map((row) => ({
+      endpoint: row.endpoint as string,
+      p256dh: row.p256dh as string,
+      auth: row.auth as string,
+    }));
+  }
+
+  deletePushSubscription(deviceId: string): void {
+    this.#db.prepare('DELETE FROM push_subscriptions WHERE device_id = ?').run(deviceId);
+  }
+
+  deletePushEndpoint(endpoint: string): void {
+    this.#db.prepare('DELETE FROM push_subscriptions WHERE endpoint = ?').run(endpoint);
   }
 
   addAgentToken(id: string, name: string, tokenHash: string, now: number): void {

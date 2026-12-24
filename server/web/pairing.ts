@@ -53,6 +53,7 @@ export async function joinAsPhone(root: HTMLElement, notice: HTMLElement, key: D
   const leave = () => leaving.abort();
   addEventListener('pagehide', leave);
   const cancel = button('취소', leave);
+  cancel.className = 'secondary';
   notice.textContent = '';
   root.replaceChildren(element('p', '등록된 휴대폰을 기다리는 중'), cancel);
 
@@ -67,7 +68,9 @@ export async function joinAsPhone(root: HTMLElement, notice: HTMLElement, key: D
           root.replaceChildren(codeLine(code), element('p', '승인 대기'), cancel);
           resolve(true);
         });
-        root.replaceChildren(codeLine(code), same, button('다름', () => resolve(false)));
+        const different = button('다름', () => resolve(false));
+        different.className = 'secondary';
+        root.replaceChildren(codeLine(code), same, different);
       }),
   });
   removeEventListener('pagehide', leave);
@@ -106,11 +109,14 @@ export async function watchPairings(
     card.replaceChildren();
   };
 
-  const deny = (pairingId: string) =>
-    button('거절', () => {
+  const deny = (pairingId: string) => {
+    const node = button('거절', () => {
       clear();
       void denyPairing(call, pairingId);
     });
+    node.className = 'secondary';
+    return node;
+  };
 
   function showCode(review: Review, pairingId: string) {
     const approve = button('승인', () => {

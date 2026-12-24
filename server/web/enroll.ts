@@ -24,6 +24,7 @@ export async function enroll(root: HTMLElement, notice: HTMLElement, key: Device
     const connect = () => {
       const button = element('button', '다른 휴대폰에 연결');
       button.type = 'button';
+      button.className = 'secondary';
       button.addEventListener('click', () => {
         joinAsPhone(root, notice, key)
           .then((joined) => (joined ? registered() : show()))

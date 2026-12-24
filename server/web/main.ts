@@ -12,6 +12,8 @@ import { enroll } from './enroll.ts';
 import { askConfirmation, askValues, type Choice } from './form.ts';
 import { tabBar } from './manage.ts';
 import { watchPairings } from './pairing.ts';
+import { resync } from './push.ts';
+import { OPEN_REQUEST } from './sw-message.ts';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
@@ -63,6 +65,9 @@ function fail(): boolean {
   return false;
 }
 
+/** 조회를 멈췄다고 적는다. */
+let stop = (): void => {};
+
 async function run(): Promise<void> {
   const key = await loadOrCreateDeviceKey();
   const call = deviceCall(location.origin, key);
@@ -71,6 +76,15 @@ async function run(): Promise<void> {
   const nav = document.querySelector('nav')!;
   const tabs = tabBar(nav, [root, notice], document.querySelector<HTMLElement>('#screen')!, key);
   let failed: string | undefined;
+  let resynced = false;
+  let stopped = false;
+  // 알림을 누르면 요청이 보이는 화면으로. 조회를 멈춘 화면은 다시 읽는다.
+  navigator.serviceWorker?.addEventListener('message', (event) => {
+    if (event.data !== OPEN_REQUEST) return;
+    if (stopped) location.reload();
+    else tabs.openPending();
+  });
+  stop = () => (stopped = true);
   // 첫 조회는 바로 답을 받아 빈 상태를 보이고, 그 뒤로는 요청이 생길 때까지 서버가 붙든다.
   let path = '/api/requests';
   for (;;) {
@@ -82,6 +96,7 @@ async function run(): Promise<void> {
       watching = undefined;
       notice.textContent = '등록되지 않은 기기';
       await enroll(root, notice, key);
+      resynced = false;
       path = '/api/requests';
       continue;
     }
@@ -91,11 +106,14 @@ async function run(): Promise<void> {
       watching = new AbortController();
       watchPairings(pairing, key, call, watching.signal).catch(() => (notice.textContent = '서버에 연결할 수 없습니다'));
     }
+    // 알림을 다시 알리지 못해도 요청은 보인다.
+    if (!resynced) void resync(key).catch(() => {});
+    resynced = true;
     const { requests, knownHosts } = PendingRequests.parse(await response.json());
     const next = requests.find((r) => !refused.has(r.bundle.requestId));
     if (!next) {
       // 보일 수 없는 요청만 남으면 긴 대기가 바로 돌아오므로 여기서 멈춘다.
-      if (requests.length > 0) return;
+      if (requests.length > 0) return stop();
       if (!notice.textContent) root.textContent = '대기 중인 요청이 없습니다';
       continue;
     }
@@ -113,5 +131,6 @@ async function run(): Promise<void> {
 }
 
 run().catch(() => {
+  stop();
   notice.textContent = '서버에 연결할 수 없습니다';
 });

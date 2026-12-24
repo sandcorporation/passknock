@@ -20,6 +20,7 @@ RUN pnpm install --frozen-lockfile --prod --filter "@passknock/server..."
 COPY protocol/src protocol/src
 COPY server/src server/src
 COPY server/web/index.html server/web/
+COPY server/web/public server/web/public
 COPY --from=web /app/server/web/dist server/web/dist
 RUN mkdir /data
 

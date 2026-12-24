@@ -4,6 +4,7 @@ import { authenticateApiCall, type DeviceAuth } from './auth.ts';
 import { parseJson, readBody, send } from './http.ts';
 import type { ManageApi } from './manage-api.ts';
 import type { pairingApi } from './pairing-api.ts';
+import type { PushApi } from './push-api.ts';
 import { hostOf, type LoginRequests, type PhoneResult } from './requests.ts';
 
 export const LONG_POLL_MS = 25_000;
@@ -16,6 +17,7 @@ export function phoneApi(
   requests: LoginRequests,
   manage: ManageApi,
   pairing: ReturnType<typeof pairingApi>,
+  push: PushApi,
 ) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> => {
     const body = await readBody(req);
@@ -27,6 +29,9 @@ export function phoneApi(
       return pairing.approver(phone, req, res, url, body);
     }
 
+    const route = `${req.method} ${url.pathname}`;
+    if (url.pathname === '/api/push' || url.pathname.startsWith('/api/push/')) return push(res, route, body, phone.id);
+
     if (req.method === 'GET' && url.pathname === '/api/requests') {
       const revoked = () => !auth.db.device(phone.id);
       if (url.searchParams.has('wait')) await requests.waitPending(LONG_POLL_MS, revoked);
@@ -37,7 +42,7 @@ export function phoneApi(
     }
 
     const action = /^\/api\/requests\/([^/]+)\/(answer|confirm|deny|close)$/.exec(url.pathname);
-    if (req.method !== 'POST' || !action) return manage(res, `${req.method} ${url.pathname}`, body);
+    if (req.method !== 'POST' || !action) return manage(res, route, body);
     const [, requestId, verb] = action as unknown as [string, string, 'answer' | 'confirm' | 'deny' | 'close'];
 
     if (verb === 'answer') {
