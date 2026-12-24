@@ -82,11 +82,13 @@ test('폐기한 확장은 다시 붙기를 멈추고, 다시 짝지으면 붙는
         check();
       }),
   );
+  await expect(settings.getByText(`연결 거절됨: ${server.url}`)).toBeVisible();
 
   const from = server.logs.length;
   await phone.getByRole('button', { name: '대기' }).click();
   await settings.getByRole('button', { name: '다시 짝짓기' }).click();
   await matchAndApprove(settings, phone);
   await server.logged(`extension connected ${await deviceIdOf(keys.extension.publicKey)}`, from);
+  await expect(settings.getByText(`짝지음: ${server.url}`)).toBeVisible();
   await settings.close();
 });

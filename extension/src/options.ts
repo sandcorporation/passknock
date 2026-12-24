@@ -36,10 +36,10 @@ let pending: PendingPairing | undefined;
 
 async function render(): Promise<void> {
   const server = await pairedServer();
-  state.textContent = server ? `짝지음: ${server}` : '짝짓지 않음';
+  const { rejected, untrustedPhone } = await chrome.storage.local.get(['rejected', 'untrustedPhone']);
+  state.textContent = !server ? '짝짓지 않음' : `${rejected ? '연결 거절됨' : '짝지음'}: ${server}`;
   start.textContent = server ? '다시 짝짓기' : '짝짓기';
   if (server && !address.value) address.value = server;
-  const { untrustedPhone } = await chrome.storage.local.get('untrustedPhone');
   alertLine.textContent = untrustedPhone ? '확인되지 않은 휴대폰의 답을 거절했습니다' : '';
 }
 
@@ -134,7 +134,7 @@ addEventListener('pagehide', () => {
   if (pending) void cancelPairing(pending.server, pending.pairingId);
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && changes.untrustedPhone) void render();
+  if (area === 'local' && (changes.untrustedPhone || changes.rejected)) void render();
 });
 
 void (async () => {
