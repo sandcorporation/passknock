@@ -39,6 +39,7 @@ const savedOrigins = async (phone: Page) => (await storedOn(phone)).rows.map((ro
 
 interface Attached {
   label: string | undefined;
+  tag: string;
   /** 이 칸에 `type` 을 넣은 값 모두 */
   types: string[];
   /** 문서에 붙는 순간의 글자 가림 */
@@ -79,9 +80,10 @@ async function watchFields(phone: Page, canMask = true) {
     Element.prototype.replaceChildren = function (...nodes) {
       for (const node of nodes) {
         if (!(node instanceof HTMLElement)) continue;
-        for (const input of node.querySelectorAll('input')) {
+        for (const input of node.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>('input, textarea')) {
           attached.push({
             label: node.querySelector(`label[for="${input.id}"]`)?.textContent ?? undefined,
+            tag: input.tagName,
             types: typesOf.get(input) ?? [],
             masking: input.style.getPropertyValue('-webkit-text-security'),
           });
@@ -111,6 +113,9 @@ async function submitted(stack: Stack, id: string, shown = '제출'): Promise<vo
   // 저장한 뒤에 끝 상태를 보인다.
   await expect(stack.phone.getByRole('status')).toHaveText(shown);
 }
+
+/** 아이디·비밀번호를 받는 `<input>` */
+const credentialInputs = (phone: Page) => phone.locator('#app form input:not([type=checkbox])');
 
 /** 직접 쳐서 로그인하고 저장한다. 처음 보는 호스트다. 문서를 옮기는 사이트의 준비 걸음이라 조용한 시간을 당긴다. */
 async function save(stack: Stack, url: string, shown?: string): Promise<void> {
@@ -179,14 +184,23 @@ test('저장을 쓰는 화면의 칸은 암호 관리자가 알아보지 못하�
     await expect(input).toHaveAttribute('autocomplete', 'off');
     await expect(input).toHaveAttribute('autocorrect', 'off');
     await expect(input).toHaveAttribute('spellcheck', 'false');
+    await expect(input).toHaveAttribute('autocapitalize', 'none');
     await expect(input).not.toHaveAttribute('name');
     expect(await input.getAttribute('id')).not.toMatch(/user|pass|login/i);
   }
   const password = phone.getByLabel('비밀번호');
-  await expect(password).toHaveAttribute('type', 'text');
   await expect(password).toHaveCSS('-webkit-text-security', 'disc');
-  // 한 번도 `password` 였던 적이 없고, 붙을 때 이미 가려져 있다.
-  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', types: ['text'], masking: 'disc' }]);
+  // `<input>` 이 아니고, 붙을 때 이미 가려져 있다.
+  await expect(credentialInputs(phone)).toHaveCount(0);
+  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', tag: 'TEXTAREA', types: [], masking: 'disc' }]);
+  // 긴 값도 한 줄이고 칸이 늘어나지 않는다.
+  for (const label of ['아이디', '비밀번호']) {
+    const input = phone.getByLabel(label);
+    const empty = await input.boundingBox();
+    await input.fill('긴 값 '.repeat(100));
+    expect(await input.boundingBox()).toEqual(empty);
+    expect(empty!.height).toBe(48);
+  }
   expect(authenticator.touches).toEqual([]);
   await fields.stop();
 });
@@ -201,7 +215,9 @@ test('글자 가림을 모르는 브라우저의 비밀번호 칸은 type=passwo
   await expect(password).toHaveAttribute('type', 'password');
   await expect(password).toHaveAttribute('autocomplete', 'off');
   await expect(password).not.toHaveAttribute('name');
-  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', types: ['password'], masking: '' }]);
+  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', tag: 'INPUT', types: ['password'], masking: '' }]);
+  // 아이디 칸도 바꾸지 않는다.
+  expect(await fields.of('아이디')).toEqual([{ label: '아이디', tag: 'INPUT', types: ['text'], masking: '' }]);
   expect(authenticator.touches).toEqual([]);
   await fields.stop();
 });
@@ -221,9 +237,108 @@ test('저장을 못 쓰는 기기의 칸은 지금 그대로다', async ({ stack
     await expect(input).toHaveAttribute('type', type);
     await expect(input).toHaveAttribute('autocomplete', autocomplete);
   }
-  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', types: ['password'], masking: '' }]);
+  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', tag: 'INPUT', types: ['password'], masking: '' }]);
   await expect(phone.getByRole('checkbox')).toHaveCount(0);
   await fields.stop();
+});
+
+test('아이디만, 비밀번호만 묻는 화면에도 input 이 없고, 인증번호 칸은 input 그대로다', async ({ stack, authenticator }) => {
+  const restore = await shortenQuiet(stack);
+  await request(stack, new URL('/b/', stack.address().url).href);
+  const phone = await confirm(stack);
+
+  for (const [kind, label] of [
+    ['username', '아이디'],
+    ['password', '비밀번호'],
+  ] as const) {
+    await expect(await field(phone, label)).toHaveAttribute('autocomplete', 'off');
+    await expect(phone.locator('#app form textarea')).toHaveCount(1);
+    await expect(credentialInputs(phone)).toHaveCount(0);
+    await enter(phone, { [kind]: MARK[kind] });
+  }
+  await expect(await field(phone, '인증번호')).toHaveAttribute('autocomplete', 'one-time-code');
+  await expect(phone.locator('#app form input#code')).toHaveCount(1);
+  await expect(phone.locator('#app form textarea')).toHaveCount(0);
+  expect(authenticator.touches).toContain('create');
+  await restore();
+});
+
+test('한 줄 칸은 Enter 로 제출하고, 조합 중의 Enter 와 빈 값은 제출하지 않는다', async ({ stack, authenticator }) => {
+  const { url } = stack.address();
+  const login = await request(stack, url);
+  const phone = await confirm(stack);
+  await phone.getByLabel('이 휴대폰에 저장').uncheck();
+  const username = await field(phone, '아이디');
+  const password = phone.getByLabel('비밀번호');
+  for (const input of [username, password]) await expect(input).toHaveAttribute('enterkeyhint', 'go');
+
+  await username.fill(MARK.username);
+  // 빈 비밀번호
+  await username.press('Enter');
+  await expect(username).toHaveValue(MARK.username);
+  await password.fill(MARK.password);
+  await password.dispatchEvent('keydown', { key: 'Enter', isComposing: true });
+  await password.dispatchEvent('keydown', { key: 'Enter', keyCode: 229 });
+  await expect(password).toHaveValue(MARK.password);
+  expect(postsTo(stack, url)).toEqual([]);
+
+  await password.press('Enter');
+
+  // 낸 값은 화면에서 바로 지운다.
+  await expect(phone.locator('#app textarea')).toHaveCount(0);
+  await submitted(stack, login.id);
+  expect(authenticator.touches).toEqual([]);
+});
+
+test('줄바꿈은 값에 남지 않고, 앞뒤 빈칸·커서 자리·되돌리기는 그대로다', async ({ stack, authenticator }) => {
+  await request(stack, stack.address().url);
+  const phone = await confirm(stack);
+  await phone.getByLabel('이 휴대폰에 저장').uncheck();
+  const username = await field(phone, '아이디');
+  const password = phone.getByLabel('비밀번호');
+  await phone.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  const paste = async (text: string) => {
+    await phone.evaluate((copied) => navigator.clipboard.writeText(copied), text);
+    await phone.keyboard.press('ControlOrMeta+V');
+  };
+
+  await username.fill('ad');
+  await username.press('ArrowLeft');
+  await paste('b\r\nc');
+  await expect(username).toHaveValue('abcd');
+  await phone.keyboard.type('!');
+  await expect(username).toHaveValue('abc!d');
+
+  await username.fill('kept');
+  await paste(' more');
+  await expect(username).toHaveValue('kept more');
+  await phone.keyboard.press('ControlOrMeta+Z');
+  await expect(username).toHaveValue('kept');
+
+  // 키보드의 줄바꿈
+  await username.evaluate(() => document.execCommand('insertLineBreak'));
+  await expect(username).toHaveValue('kept');
+
+  await username.fill('');
+  await paste('  spaced \r\n');
+  await expect(username).toHaveValue('  spaced ');
+  // `input` 사건 없이 들어온 줄바꿈도 보내기 직전에 없앤다.
+  await password.evaluate((node: HTMLTextAreaElement) => (node.value = ' pass\r\nword\n '));
+  await phone.evaluate(() => {
+    const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+    crypto.subtle.encrypt = (algorithm, key, data) => {
+      Object.assign(globalThis, { pkSealed: new TextDecoder().decode(data) });
+      return encrypt(algorithm, key, data);
+    };
+  });
+  const answered = phone.waitForResponse((response) => response.url().includes('/answer'));
+  await password.press('Enter');
+  await answered;
+
+  const sealed = await phone.evaluate(() => (globalThis as unknown as { pkSealed: string }).pkSealed);
+  expect(JSON.parse(sealed)).toEqual({ username: '  spaced ', password: ' password ' });
+  await phone.context().clearPermissions();
+  expect(authenticator.touches).toEqual([]);
 });
 
 test.describe('PRF 없는 인증기', () => {
