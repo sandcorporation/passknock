@@ -13,7 +13,10 @@ const needs = (
 
 describe('계획', () => {
   it('문서만 바뀌면 무거운 잡이 없다', () => {
-    expect(plan(['README.md', 'LICENSE'])).toEqual({ check: false, e2e: false, image: false });
+    expect(plan(['docs/a.md', 'LICENSE'])).toEqual({ check: false, e2e: false, image: false });
+  });
+  it('README 는 가벼운 칸을 돌린다', () => {
+    expect(plan(['README.md'])).toEqual({ check: true, e2e: false, image: false });
   });
   it('바뀐 경로로 잡을 고른다', () => {
     expect(plan(['server/src/app.ts'])).toEqual({ check: true, e2e: true, image: true });

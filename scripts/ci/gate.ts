@@ -16,7 +16,8 @@ const NOT_IMAGE = /^(e2e\/(?!package\.json$)|extension\/(?!package\.json$)|[^/]+
 export function plan(files: string[], { draft = false, all = false } = {}): Plan {
   const code = files.filter((file) => !DOCS.test(file));
   return {
-    check: all || code.length > 0,
+    // README 의 환경변수 표는 단위 시험이 코드와 대조한다.
+    check: all || code.length > 0 || files.includes('README.md'),
     e2e: !draft && (all || code.some((file) => !NOT_E2E.test(file))),
     image: !draft && (all || code.some((file) => !NOT_IMAGE.test(file))),
   };

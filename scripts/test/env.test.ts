@@ -1,0 +1,28 @@
+import { readFileSync, readdirSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+
+const root = new URL('../../', import.meta.url);
+const read = (path: string) => readFileSync(new URL(path, root), 'utf8');
+const names = (text: string, pattern: RegExp) => new Set([...text.matchAll(pattern)].map((match) => match[1]!));
+const NAME = /(PASSKNOCK_[A-Z_]+)/g;
+
+const code = names(
+  [...readdirSync(new URL('server/src/', root)).map((file) => `server/src/${file}`), 'docker-compose.yml']
+    .map(read)
+    .join('\n'),
+  NAME,
+);
+/** 이미지가 값을 정해 둔 것은 `.env` 로 바꾸지 않는다. */
+const fixed = names(read('Dockerfile'), /(PASSKNOCK_[A-Z_]+)=/g);
+
+describe('환경변수 목록', () => {
+  it('.env.example 은 코드와 compose 가 읽는 것과 같다', () => {
+    const example = names(read('.env.example'), /^(PASSKNOCK_[A-Z_]+)=/gm);
+    expect([...example].sort()).toEqual([...code].filter((name) => !fixed.has(name)).sort());
+  });
+
+  it('README 의 표는 코드와 compose 가 읽는 것과 같다', () => {
+    const table = names(read('README.md'), /^\| `(PASSKNOCK_[A-Z_]+)` \|/gm);
+    expect([...table].sort()).toEqual([...code].sort());
+  });
+});
