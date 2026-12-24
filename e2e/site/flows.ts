@@ -116,8 +116,10 @@ export async function handleFlows(state: FlowState, req: IncomingMessage, res: S
   const url = new URL(req.url ?? '/', `http://${req.headers.host}`);
   if (url.pathname.startsWith('/a/')) return false; // 본문은 server.ts 가 읽는다.
   const jar = new Map((req.headers.cookie ?? '').split('; ').map((c) => c.split('=') as [string, string]));
+  // `no-store` 면 옮겨 간 옛 문서가 버려진다. `kept.` 호스트의 화면은 뒤로 가기 캐시에 남을 수 있다.
+  const cache: Record<string, string> = url.hostname.startsWith('kept.') ? {} : { 'cache-control': 'no-store' };
   const html = (body: string) => {
-    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' }).end(page(body));
+    res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...cache }).end(page(body));
     return true;
   };
   const redirect = (location: string, cookie?: string) => {
@@ -215,14 +217,10 @@ export async function handleFlows(state: FlowState, req: IncomingMessage, res: S
     case '/trap/':
       return html(TRAP);
     // 칸 없는 화면이 load 뒤 서버의 답을 받고 스크립트로 옮긴다. 답은 `/late/go` 가 올 때까지 붙든다.
-    // `kept` 면 옮긴 뒤 옛 문서가 뒤로 가기 캐시에 남을 수 있다(`no-store` 면 버려진다).
     case '/late/': {
       const to = JSON.stringify(url.searchParams.get('to') ?? '/a/');
-      const body = `<p>이동 중</p>
-<script>addEventListener('load', () => fetch('/late/check').then(() => { location.href = ${to}; }));</script>`;
-      if (!url.searchParams.has('kept')) return html(body);
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page(body));
-      return true;
+      return html(`<p>이동 중</p>
+<script>addEventListener('load', () => fetch('/late/check').then(() => { location.href = ${to}; }));</script>`);
     }
     case '/late/check':
       await gateOf(state, url.host).opened;

@@ -73,6 +73,20 @@ export function settle(submitted: string, deps: SettleDeps): Settling {
 /** 넣은 호출의 답이 오가는 틈. 기다리는 시간이 지나고도 이만큼 답이 없으면 잃은 것이다. */
 export const REPLY_MS = 1_000;
 
+/**
+ * `reply` 가 `ms` 안에 오지 않으면 undefined.
+ * 뒤로 가기 캐시에 남은 문서에 넣은 호출은 답도 거절도 오지 않을 수 있다.
+ */
+export async function answered<T>(reply: Promise<T>, ms: number, after: SettleDeps['after']): Promise<T | undefined> {
+  let cancel = () => {};
+  const late = new Promise<undefined>((resolve) => (cancel = after(ms, () => resolve(undefined))));
+  try {
+    return await Promise.race([reply, late]);
+  } finally {
+    cancel();
+  }
+}
+
 export interface ArriveDeps {
   /** 지금 문서를 본다. 칸이 나타날 때까지 `waitMs` 만큼 기다린다. 그사이 문서가 넘어가면 undefined 거나 답이 없다. */
   look(waitMs: number): Promise<PageView | undefined>;

@@ -7,6 +7,8 @@ import { MARK } from './site/server.ts';
 
 /** 이 시험만 쓰는 호스트의 주소 */
 const at = (stack: Stack, path: string) => new URL(path, stack.address().url).href;
+/** 옮겨 간 옛 문서가 뒤로 가기 캐시에 남을 수 있는 화면의 주소 */
+const keptAt = (stack: Stack, path: string) => new URL(path, stack.address('kept').url).href;
 
 /** 로그인을 요청하고 확장이 연 전용 탭을 함께 준다. */
 async function request(stack: Stack, url: string) {
@@ -168,8 +170,7 @@ async function leaveWhileLooking(stack: Stack, url: string): Promise<void> {
 }
 
 /** 칸을 기다리는 사이 옮겨 가는 화면에서 끝까지 로그인한다. */
-async function loginAfterLeaving(stack: Stack, path: string): Promise<void> {
-  const url = at(stack, path);
+async function loginAfterLeaving(stack: Stack, url: string): Promise<void> {
   await leaveWhileLooking(stack, url);
   const login = await request(stack, url);
   await enter(await confirm(stack), CREDENTIALS);
@@ -179,11 +180,11 @@ async function loginAfterLeaving(stack: Stack, path: string): Promise<void> {
 }
 
 test('칸을 기다리는 사이 스크립트로 로그인 문서에 옮겨 가면 그 문서에서 로그인한다', async ({ stack }) => {
-  await loginAfterLeaving(stack, '/late/');
+  await loginAfterLeaving(stack, at(stack, '/late/'));
 });
 
 test('옮겨 가며 옛 문서가 뒤로 가기 캐시에 남아도 새 문서에서 로그인한다', async ({ cachingStack }) => {
-  await loginAfterLeaving(cachingStack, '/late/?kept');
+  await loginAfterLeaving(cachingStack, keptAt(cachingStack, '/late/'));
 });
 
 test('칸을 기다리는 사이 옮겨 간 문서가 IP 주소면 거절한다', async ({ stack }) => {
@@ -254,24 +255,63 @@ async function skipTimers(stack: Stack, url: string): Promise<void> {
   }, url);
 }
 
+/** 꺼진 단추의 화면에 값을 넣으면 누르지 않고 `state` 로 끝난다. */
+async function failsWithoutPressing(stack: Stack, url: string, state: { status: string; reason?: string }) {
+  const login = await request(stack, url);
+  const phone = await confirm(stack);
+  // 끝내 켜지지 않는 단추는 한도가 지나야 끝난다. 한도를 당긴다.
+  if (state.reason) await skipTimers(stack, url);
+  await enter(phone, CREDENTIALS);
+
+  await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, ...state });
+  await login.closed;
+  expect(stack.site.posts.filter((visit) => visit.host.endsWith(new URL(url).host))).toEqual([]);
+}
+
 for (const [name, path, state] of [
   ['끝내 켜지지 않으면', '/stuck/', { status: 'failed', reason: 'button_disabled' }],
   ['켜지며 폼이 다른 출처로 바뀌면', '/swap/', { status: 'failed' }],
   ['켜지기 전에 문서가 넘어가면', '/leave/', { status: 'failed' }],
 ] as const) {
   test(`꺼진 단추가 ${name} 누르지 않고 실패한다`, async ({ stack }) => {
-    const url = at(stack, path);
-    const login = await request(stack, url);
-    const phone = await confirm(stack);
-    // 끝내 켜지지 않는 단추는 한도가 지나야 끝난다. 한도를 당긴다.
-    if (state.reason) await skipTimers(stack, url);
-    await enter(phone, CREDENTIALS);
-
-    await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, ...state });
-    await login.closed;
-    expect(stack.site.posts.filter((visit) => visit.host.endsWith(new URL(url).host))).toEqual([]);
+    await failsWithoutPressing(stack, at(stack, path), state);
   });
 }
+
+/**
+ * 확장이 다음에 값을 넣는 호출의 답을 버린다. 옛 문서가 뒤로 가기 캐시에 남으면 크롬은 답도 거절도 주지 않는데,
+ * 캐시에서 곧 내쫓기면 거절해서 이 순서가 늘 나지는 않는다.
+ */
+async function loseFillReply(stack: Stack): Promise<void> {
+  await stack.extension.evaluate(() => {
+    const original = chrome.scripting.executeScript;
+    chrome.scripting.executeScript = ((injection: chrome.scripting.ScriptInjection<unknown[], unknown>) => {
+      const result = (original as (this: unknown, i: typeof injection) => Promise<unknown>).call(chrome.scripting, injection);
+      if (typeof ('args' in injection && injection.args?.[0]) !== 'object') return result;
+      chrome.scripting.executeScript = original;
+      result.catch(() => {});
+      return new Promise(() => {});
+    }) as typeof original;
+  });
+}
+
+test('켜지기 전에 넘어간 옛 문서가 뒤로 가기 캐시에 남아 답이 없어도 누르지 않고 실패한다', async ({ cachingStack }) => {
+  await loseFillReply(cachingStack);
+  await failsWithoutPressing(cachingStack, keptAt(cachingStack, '/leave/'), { status: 'failed' });
+});
+
+test('옮겨 간 문서가 뒤로 가기 캐시에 남는 여러 화면 로그인을 끝까지 간다', async ({ cachingStack }) => {
+  const login = await request(cachingStack, keptAt(cachingStack, '/b/'));
+  const phone = await confirm(cachingStack);
+
+  await enter(phone, { 아이디: MARK.username });
+  await expect(cachingStack.mcp('wait_login', { id: login.id })).resolves.toEqual({ id: login.id, status: 'needs_code' });
+  await enter(phone, { 비밀번호: MARK.password });
+  await enter(phone, { 인증번호: MARK.code });
+
+  await expect(ended(cachingStack, login.id)).resolves.toEqual({ id: login.id, status: 'submitted' });
+  await login.closed;
+});
 
 test('로그인한 뒤의 화면에 이메일 칸만 있으면 submitted 다', async ({ stack }) => {
   const login = await request(stack, at(stack, '/news/'));

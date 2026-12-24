@@ -1,7 +1,7 @@
 // 누른 뒤 다음 화면을 고르는 때. 통신과 시각은 가짜로 넣는다.
 import { describe, expect, it } from 'vitest';
 import type { PageView } from '../src/browser.ts';
-import { arrive, FRESH_MS, QUIET_MS, REPLY_MS, settle, SETTLE_TIMEOUT_MS } from '../src/settle.ts';
+import { answered, arrive, FRESH_MS, QUIET_MS, REPLY_MS, settle, SETTLE_TIMEOUT_MS } from '../src/settle.ts';
 
 const view = (documentId: string, fieldKinds: PageView['fieldKinds']): PageView => ({
   documentId,
@@ -181,5 +181,33 @@ describe('첫 화면', () => {
     await expect(arrive(0, deps)).resolves.toBeUndefined();
     expect(page.waits).toEqual([0]);
     expect(page.listening).toEqual([]);
+  });
+});
+
+describe('넣은 호출의 답', () => {
+  function clock() {
+    const timers = new Set<{ ms: number; run: () => void }>();
+    const after = (ms: number, run: () => void) => {
+      const timer = { ms, run };
+      timers.add(timer);
+      return () => void timers.delete(timer);
+    };
+    return { timers, after };
+  }
+
+  it('답이 오면 그 답을 주고 기다림을 거둔다', async () => {
+    const { timers, after } = clock();
+
+    await expect(answered(Promise.resolve('clicked'), REPLY_MS, after)).resolves.toBe('clicked');
+    expect(timers.size).toBe(0);
+  });
+
+  it('답도 거절도 없으면 기다리는 시간 뒤에 undefined 다', async () => {
+    const { timers, after } = clock();
+    const reply = answered(new Promise<string>(() => {}), REPLY_MS, after);
+
+    expect([...timers].map((timer) => timer.ms)).toEqual([REPLY_MS]);
+    for (const timer of timers) timer.run();
+    await expect(reply).resolves.toBeUndefined();
   });
 });

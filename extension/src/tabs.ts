@@ -1,6 +1,6 @@
 import type { FieldValues } from '@passknock/protocol';
 import type { Browser, DedicatedTab, PageTarget } from './browser.ts';
-import { arrive, settle, SETTLE_TIMEOUT_MS, type Settling } from './settle.ts';
+import { answered, arrive, REPLY_MS, settle, SETTLE_TIMEOUT_MS, type Settling } from './settle.ts';
 
 const LOAD_TIMEOUT_MS = 15_000;
 const PAGE_SCRIPT = 'page.js';
@@ -86,7 +86,11 @@ async function waitLoaded(tabId: number): Promise<boolean> {
   return watch.result;
 }
 
-async function inspect(tabId: number, waitMs: number, unlike: string | null = null) {
+/** 지금 문서의 모습. 볼 수 없거나 `waitMs` 를 넘겨도 답이 없으면 undefined */
+const inspect = (tabId: number, waitMs: number, unlike: string | null = null) =>
+  answered(look(tabId, waitMs, unlike), waitMs + REPLY_MS, after);
+
+async function look(tabId: number, waitMs: number, unlike: string | null) {
   try {
     await chrome.scripting.executeScript({ target: { tabId }, files: [PAGE_SCRIPT] });
     const [injection] = await chrome.scripting.executeScript({
@@ -99,6 +103,45 @@ async function inspect(tabId: number, waitMs: number, unlike: string | null = nu
     return { ...injection.result, documentId: injection.documentId };
   } catch {
     return undefined; // 문서가 넘어가는 중이거나 탭이 닫혔다
+  }
+}
+
+/** `documentId` 가 탭의 문서가 아니게 되면 `gone` 이 풀린다. 탭 알림이 올 때마다 지금 문서를 본다. */
+function watchReplaced(tabId: number, documentId: string) {
+  let replaced = () => {};
+  const gone = new Promise<undefined>((resolve) => (replaced = () => resolve(undefined)));
+  const listener: TabListener = (id) => {
+    if (id !== tabId) return;
+    void chrome.scripting
+      .executeScript({ target: { tabId }, injectImmediately: true, func: () => {} })
+      .then(
+        ([now]) => {
+          if (now && now.documentId !== documentId) replaced();
+        },
+        () => {},
+      );
+  };
+  listeners.add(listener);
+  return { gone, stop: () => void listeners.delete(listener) };
+}
+
+/**
+ * 값을 넣고 누른다. 누르기 전에 문서가 넘어가면 누르지 못한 것이고 undefined 다.
+ * 옛 문서가 뒤로 가기 캐시에 남으면 답이 없어, 탭의 문서가 바뀌면 기다리지 않는다.
+ * 누른 뒤의 답은 문서가 넘어가기 전에 온다.
+ */
+async function fill(tabId: number, documentId: string, expected: PageTarget, values: FieldValues) {
+  const replaced = watchReplaced(tabId, documentId);
+  try {
+    const reply = chrome.scripting.executeScript({
+      target: { tabId, documentIds: [documentId] },
+      func: (e: PageTarget, v: FieldValues) => globalThis.__passknock.fill(e, v),
+      args: [expected, values],
+    });
+    const injections = await answered(Promise.race([reply, replaced.gone]), SETTLE_TIMEOUT_MS, after);
+    return injections?.[0]?.result;
+  } finally {
+    replaced.stop();
   }
 }
 
@@ -126,13 +169,9 @@ async function submit(tabId: number, documentId: string, expected: PageTarget, v
   listeners.add(onTab);
   closing.add(onClose);
   try {
-    const [injection] = await chrome.scripting.executeScript({
-      target: { tabId, documentIds: [documentId] },
-      func: (e: PageTarget, v: FieldValues) => globalThis.__passknock.fill(e, v),
-      args: [expected, values],
-    });
-    if (injection?.result === 'button_disabled') return injection.result;
-    if (injection?.result !== 'clicked' || closed) return undefined;
+    const filled = await fill(tabId, documentId, expected, values);
+    if (filled === 'button_disabled') return filled;
+    if (filled !== 'clicked' || closed) return undefined;
     settling = settle(documentId, {
       look: () => inspect(tabId, 0),
       busy: async () => pending.size > 0 || (await chrome.tabs.get(tabId).catch(() => undefined))?.status !== 'complete',
