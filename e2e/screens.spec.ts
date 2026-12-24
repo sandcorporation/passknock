@@ -27,7 +27,7 @@ async function press(page: Page, name: string): Promise<void> {
 }
 
 test('로그인과 설치 코드 화면', async ({ stack }) => {
-  const context = await stack.phone.context().browser()!.newContext({ ...devices['Pixel 7'], viewport: SIZE });
+  const context = await stack.phone.context().browser()!.newContext({ ...devices['Pixel 7'], viewport: SIZE, locale: 'ko-KR' });
   const phone = await context.newPage();
   await phone.goto(stack.server.url);
   await expect(phone.getByRole('button', { name: '로그인' })).toBeVisible();

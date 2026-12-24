@@ -16,6 +16,7 @@ import {
   type Worker,
 } from '@playwright/test';
 import { deviceIdOf } from '@passknock/protocol';
+import { ko, textsFor } from '@passknock/protocol/texts';
 import { startFakeOidc } from '../server/test/fake-oidc.ts';
 import { deviceKeyOf, matchAndApprove, openSettings, registerPhone, startPairing, type BrowserDevice } from './devices.ts';
 import { RELEASE_EXTENSION, startReleaseServer } from './release.ts';
@@ -78,12 +79,12 @@ export async function connectAgent(serverUrl: string, token: string, transcript?
 }
 
 /** 휴대폰 화면에서 에이전트 토큰을 만들고 대기 탭으로 돌아온다. */
-export async function createToken(phone: Page, name: string): Promise<string> {
-  await phone.getByRole('button', { name: '토큰' }).click();
-  await phone.getByLabel('에이전트 이름').fill(name);
-  await phone.getByRole('button', { name: '만들기' }).click();
-  const token = await phone.getByLabel('토큰', { exact: true }).inputValue();
-  await phone.getByRole('button', { name: '대기' }).click();
+export async function createToken(phone: Page, name: string, texts = ko): Promise<string> {
+  await phone.getByRole('button', { name: texts.html.tokens }).click();
+  await phone.getByLabel(texts.agentName).fill(name);
+  await phone.getByRole('button', { name: texts.create }).click();
+  const token = await phone.getByLabel(texts.token, { exact: true }).inputValue();
+  await phone.getByRole('button', { name: texts.html.pending }).click();
   return token;
 }
 
@@ -118,13 +119,16 @@ interface RigOptions {
   env?: Record<string, string>;
   /** 거짓이면 OIDC 설정이 없는 서버다. */
   oidc?: boolean;
+  /** 휴대폰과 확장 브라우저의 언어 */
+  locale?: string;
 }
 
 /** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 페어링은 화면으로 한다. */
 async function withRig(
   use: (rig: Rig) => Promise<void>,
-  { ignoreDefaultArgs = [], extensionPath = EXTENSION, serve = startServer, env = {}, oidc: withOidc = true }: RigOptions = {},
+  { ignoreDefaultArgs = [], extensionPath = EXTENSION, serve = startServer, env = {}, oidc: withOidc = true, locale = 'ko-KR' }: RigOptions = {},
 ): Promise<void> {
+  const texts = textsFor(locale);
   const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
   const databasePath = join(directory, 'passknock.db');
   const site = await startSite();
@@ -139,29 +143,30 @@ async function withRig(
   });
   const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
     channel: 'chromium',
+    locale,
     ignoreDefaultArgs,
     args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
   });
   const phoneBrowser = await chromium.launch();
   const extension = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  const newPhone = async (device = devices['Pixel 7']) => (await phoneBrowser.newContext(device)).newPage();
+  const newPhone = async (device = devices['Pixel 7']) => (await phoneBrowser.newContext({ ...device, locale })).newPage();
   const phone = await newPhone();
 
   // 첫 휴대폰은 화면에서 서버가 낸 설치 코드로 등록한다. OIDC 서버면 로그인부터 한다.
   // 지금 릴리스의 이미지는 앞의 글로 낸다.
   const installCode = /(?:설치 코드|Install code): (\S+)/.exec(server.logs.join('\n'))![1]!;
-  await registerPhone(phone, server.url, installCode, withOidc);
+  await registerPhone(phone, server.url, installCode, withOidc, texts);
   const settings = await context.newPage();
   await openSettings(extension, settings);
-  await startPairing(settings, server.url);
-  await matchAndApprove(settings, phone);
-  await expect(settings.getByText(`페어링됨: ${server.url}`)).toBeVisible();
+  await startPairing(settings, server.url, texts);
+  await matchAndApprove(settings, phone, texts);
+  await expect(settings.getByText(texts.paired(server.url))).toBeVisible();
   await settings.close();
   const keys = { phone: await deviceKeyOf(phone), extension: await deviceKeyOf(extension) };
   const connected = `extension connected ${await deviceIdOf(keys.extension.publicKey)}`;
   await server.logged(connected);
 
-  const token = await createToken(phone, 'e2e-agent');
+  const token = await createToken(phone, 'e2e-agent', texts);
   const transcript: string[] = [];
   const agent = await connectAgent(server.url, token, transcript);
   let opened = 0;
@@ -278,6 +283,8 @@ interface Fixtures {
   /** 지금 릴리스의 확장 zip 과 새 서버 */
   releaseExtensionStack: Stack;
   soloStack: Stack;
+  /** `soloStack` 과 같되 영어 브라우저 */
+  englishStack: Stack;
   cachingStack: Stack;
   /** 가상 인증기의 PRF */
   hasPrf: boolean;
@@ -321,6 +328,12 @@ export const test = base.extend<Fixtures, { rig: Rig }>({
   soloStack: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => withRig((rig) => withStack(rig, use), { oidc: false }),
+    { timeout: 10_000 },
+  ],
+
+  englishStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { oidc: false, locale: 'en-US' }),
     { timeout: 10_000 },
   ],
 

@@ -18,6 +18,7 @@ test('릴리스 zip 을 풀어 올리면 서비스 워커가 뜬다', async () =
 
   const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
     channel: 'chromium',
+    locale: 'ko-KR',
     args: [`--disable-extensions-except=${unpacked}`, `--load-extension=${unpacked}`],
   });
   try {

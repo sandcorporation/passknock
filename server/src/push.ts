@@ -1,4 +1,5 @@
 // 웹 푸시. 본문 암호화와 VAPID 서명은 web-push 가 한다. 구독 주소와 비밀 키는 로그에 남기지 않는다.
+import { PUSH_BODY } from '@passknock/protocol/texts';
 import { generateRequestDetails, generateVAPIDKeys } from 'web-push';
 import type { Clock } from './clock.ts';
 import type { Database, PushSubscriptionRow } from './db.ts';
@@ -6,9 +7,9 @@ import type { PushTransport } from './push-transport.ts';
 import { REQUEST_TTL_MS } from './requests.ts';
 
 /** 로그인 요청 알림에 싣는 것의 전부 */
-export const LOGIN_PUSH = '로그인 요청';
+export const LOGIN_PUSH = PUSH_BODY.login;
 /** 옛 서비스 워커는 받은 글을 그대로 보이므로 부호가 아니라 글로 보낸다. 기기를 가리키는 값은 싣지 않는다. */
-export const NEW_PHONE_PUSH = '새 휴대폰이 등록되었습니다';
+export const NEW_PHONE_PUSH = PUSH_BODY.newPhone;
 /** 꺼 둔 휴대폰도 하루 안에 켜면 받는다. */
 const NEW_PHONE_TTL_MS = 24 * 60 * 60_000;
 export const PUSH_TIMEOUT_MS = 10_000;

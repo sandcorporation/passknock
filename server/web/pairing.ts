@@ -5,26 +5,13 @@ import {
   joinPairing,
   reviewPairing,
   type DeviceCall,
-  type DeviceKind,
-  type JoinFailure,
   type PairingState,
   type Review,
 } from '@passknock/protocol';
 import { addPins, pinnedPeers, replacePins, syncPins, type DeviceKey } from '@passknock/protocol/keystore';
 import { element } from './form.ts';
 import type { Poll } from './poll.ts';
-
-const KINDS: Record<DeviceKind, string> = { phone: '휴대폰', extension: '크롬 확장' };
-
-const JOIN_FAILURES: Record<JoinFailure, string> = {
-  busy: '다른 기기를 연결하는 중입니다',
-  unreachable: '서버에 연결할 수 없습니다',
-  mismatch: '전달받은 키가 맞지 않아 멈췄습니다',
-  different: '번호가 달라 취소했습니다',
-  denied: '승인하지 않았습니다',
-  expired: '시간이 지났습니다',
-  cancelled: '취소했습니다',
-};
+import { t } from './texts.ts';
 
 export function after(ms: number, run: () => void): () => void {
   const timer = setTimeout(run, ms);
@@ -53,10 +40,10 @@ export async function joinAsPhone(root: HTMLElement, notice: HTMLElement, key: D
   const leaving = new AbortController();
   const leave = () => leaving.abort();
   addEventListener('pagehide', leave);
-  const cancel = button('취소', leave);
+  const cancel = button(t.html.cancel, leave);
   cancel.className = 'secondary';
   notice.textContent = '';
-  root.replaceChildren(element('p', '등록된 휴대폰을 기다리는 중'), cancel);
+  root.replaceChildren(element('p', t.waitingForRegisteredPhone), cancel);
 
   const result = await joinPairing({
     audience,
@@ -65,11 +52,11 @@ export async function joinAsPhone(root: HTMLElement, notice: HTMLElement, key: D
     signal: leaving.signal,
     confirm: (code) =>
       new Promise((resolve) => {
-        const same = button('같음', () => {
-          root.replaceChildren(codeLine(code), element('p', '승인 대기'), cancel);
+        const same = button(t.html.same, () => {
+          root.replaceChildren(codeLine(code), element('p', t.waitingForApproval), cancel);
           resolve(true);
         });
-        const different = button('다름', () => resolve(false));
+        const different = button(t.html.different, () => resolve(false));
         different.className = 'secondary';
         root.replaceChildren(codeLine(code), same, different);
       }),
@@ -77,7 +64,7 @@ export async function joinAsPhone(root: HTMLElement, notice: HTMLElement, key: D
   removeEventListener('pagehide', leave);
   root.replaceChildren();
   if (!result.ok) {
-    notice.textContent = JOIN_FAILURES[result.reason];
+    notice.textContent = t.joinFailures[result.reason];
     return false;
   }
   await replacePins(audience, [result.approver]);
@@ -112,7 +99,7 @@ export async function watchPairings(
   };
 
   const deny = (pairingId: string) => {
-    const node = button('거절', () => {
+    const node = button(t.deny, () => {
       clear();
       void denyPairing(call, pairingId);
     });
@@ -121,24 +108,24 @@ export async function watchPairings(
   };
 
   function showCode(review: Review, pairingId: string) {
-    const approve = button('승인', () => {
+    const approve = button(t.approve, () => {
       void (async () => {
         await syncPins(location.origin, { deviceId: key.deviceId, kind: 'phone' }, call);
         const accepted = await review.approve(await pinnedPeers());
         if (accepted) await addPins([review.joiner]);
-        say(accepted ? '연결했습니다' : '연결하지 못했습니다');
-      })().catch(() => say('연결하지 못했습니다'));
+        say(accepted ? t.connected : t.cannotConnect);
+      })().catch(() => say(t.cannotConnect));
     });
-    card.replaceChildren(element('h2', KINDS[review.joiner.kind]), codeLine(review.code), approve, deny(pairingId));
+    card.replaceChildren(element('h2', t.kinds[review.joiner.kind]), codeLine(review.code), approve, deny(pairingId));
   }
 
   async function review(pairing: PairingState, signal: AbortSignal) {
-    card.replaceChildren(element('p', '새 기기를 기다리는 중'), deny(pairing.pairingId));
+    card.replaceChildren(element('p', t.waitingForNewDevice), deny(pairing.pairingId));
     const result = await reviewPairing({ audience: location.origin, self: key, call, pairing, after, signal });
     if (signal.aborted) return;
     if (result.ok) return showCode(result.review, pairing.pairingId);
     card.replaceChildren();
-    if (result.reason === 'mismatch') say('전달받은 키가 맞지 않아 멈췄습니다');
+    if (result.reason === 'mismatch') say(t.keyMismatch);
   }
 
   function show(pairing: PairingState) {
@@ -148,13 +135,13 @@ export async function watchPairings(
     say('');
     // 확약을 낸 화면이 새로 열렸으면 이어 갈 수 없다.
     if (pairing.approverId) {
-      if (pairing.approverId === key.deviceId) card.replaceChildren(element('h2', '새 기기 연결'), deny(pairing.pairingId));
+      if (pairing.approverId === key.deviceId) card.replaceChildren(element('h2', t.connectNewDevice), deny(pairing.pairingId));
       return;
     }
-    const start = button('번호 확인', () => {
-      review(pairing, leaving.signal).catch(() => say('연결하지 못했습니다'));
+    const start = button(t.checkNumber, () => {
+      review(pairing, leaving.signal).catch(() => say(t.cannotConnect));
     });
-    card.replaceChildren(element('h2', '새 기기 연결'), start, deny(pairing.pairingId));
+    card.replaceChildren(element('h2', t.connectNewDevice), start, deny(pairing.pairingId));
   }
 
   // 이 휴대폰이 폐기되면 카드를 거둔다.

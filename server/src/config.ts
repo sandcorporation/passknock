@@ -19,7 +19,7 @@ const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
 
 function required(env: NodeJS.ProcessEnv, name: string): string {
   const value = env[name];
-  if (!value) throw new Error(`${name} 가 필요합니다`);
+  if (!value) throw new Error(`${name} is required`);
   return value;
 }
 
@@ -27,7 +27,7 @@ function required(env: NodeJS.ProcessEnv, name: string): string {
 function issuerUrl(env: NodeJS.ProcessEnv): URL {
   const url = URL.parse(required(env, 'PASSKNOCK_OIDC_ISSUER'));
   if (url?.protocol === 'https:' || (url?.protocol === 'http:' && LOOPBACK_HOSTS.has(url.hostname))) return url;
-  throw new Error('PASSKNOCK_OIDC_ISSUER 는 https 주소여야 합니다');
+  throw new Error('PASSKNOCK_OIDC_ISSUER must be an https URL');
 }
 
 function allowedUsers(env: NodeJS.ProcessEnv): string[] {
@@ -35,7 +35,7 @@ function allowedUsers(env: NodeJS.ProcessEnv): string[] {
     .split(',')
     .map((user) => user.trim())
     .filter(Boolean);
-  if (users.length === 0) throw new Error('PASSKNOCK_ALLOWED_USERS 에 허용할 사용자가 없습니다');
+  if (users.length === 0) throw new Error('PASSKNOCK_ALLOWED_USERS lists no user');
   return users;
 }
 

@@ -1,17 +1,11 @@
 // 설정 화면. 페어링은 이 화면에서만 돈다. 창을 닫으면 거두고, 끝까지 간 결과만 저장한다.
-import { cancelPairing, deviceCall, joinPairing, type JoinFailure } from '@passknock/protocol';
+import { cancelPairing, deviceCall, joinPairing } from '@passknock/protocol';
 import { loadOrCreateDeviceKey, pairedServer, replacePins, syncPins } from '@passknock/protocol/keystore';
+import { localize, textsFor } from '@passknock/protocol/texts';
 import { hostPattern, serverOrigin } from './server-url.ts';
 
-const FAILURES: Record<JoinFailure, string> = {
-  busy: '다른 기기를 연결하는 중입니다',
-  unreachable: '서버에 연결할 수 없습니다',
-  mismatch: '전달받은 키가 맞지 않아 멈췄습니다',
-  different: '번호가 달라 취소했습니다',
-  denied: '휴대폰에서 거절했습니다',
-  expired: '시간이 지났습니다',
-  cancelled: '취소했습니다',
-};
+const t = textsFor(navigator.language);
+localize(document, t);
 
 interface PendingPairing {
   server: string;
@@ -41,13 +35,13 @@ async function render(): Promise<void> {
     'untrustedPhone',
     'serverOutdated',
   ]);
-  state.textContent = !server ? '페어링 안 됨' : `${rejected ? '연결 거절됨' : '페어링됨'}: ${server}`;
-  start.textContent = server ? '다시 페어링' : '페어링';
+  state.textContent = !server ? t.notPaired : (rejected ? t.connectionRejected : t.paired)(server);
+  start.textContent = server ? t.pairAgain : t.html.pair;
   if (server && !address.value) address.value = server;
   alertLine.textContent = serverOutdated
-    ? '서버를 갱신하세요'
+    ? t.updateServer
     : untrustedPhone
-      ? '확인되지 않은 휴대폰의 답을 거절했습니다'
+      ? t.untrustedPhone
       : '';
 }
 
@@ -64,7 +58,7 @@ function confirm(shown: string): Promise<boolean> {
   return new Promise((resolve) => {
     same.onclick = () => {
       same.hidden = different.hidden = true;
-      notice.textContent = '휴대폰 승인 대기';
+      notice.textContent = t.waitingForPhoneApproval;
       resolve(true);
     };
     different.onclick = () => resolve(false);
@@ -76,7 +70,7 @@ async function pair(server: string): Promise<void> {
   const key = await loadOrCreateDeviceKey();
   const stop = new AbortController();
   cancel.onclick = () => stop.abort();
-  notice.textContent = '휴대폰을 기다리는 중';
+  notice.textContent = t.waitingForPhone;
   code.textContent = '';
   same.hidden = different.hidden = true;
   pairing.hidden = false;
@@ -99,7 +93,7 @@ async function pair(server: string): Promise<void> {
   await chrome.storage.session.remove('pairing');
   if (!result.ok) {
     pairing.hidden = true;
-    notice.textContent = FAILURES[result.reason];
+    notice.textContent = t.extensionJoinFailures[result.reason];
     return;
   }
 
@@ -118,7 +112,7 @@ form.addEventListener('submit', (event) => {
   event.preventDefault();
   const server = serverOrigin(address.value, developer.checked);
   if (!server) {
-    notice.textContent = 'https 주소만 됩니다';
+    notice.textContent = t.httpsOnly;
     return;
   }
   // 권한 요청은 사용자의 누름이 살아 있을 때 먼저 부른다.
@@ -126,13 +120,13 @@ form.addEventListener('submit', (event) => {
   start.disabled = true;
   void (async () => {
     if (!(await granted)) {
-      notice.textContent = '서버 접근 권한이 필요합니다';
+      notice.textContent = t.serverPermissionNeeded;
       return;
     }
     await pair(server);
     await render();
   })()
-    .catch(() => (notice.textContent = '페어링하지 못했습니다'))
+    .catch(() => (notice.textContent = t.pairingFailed))
     .finally(() => (start.disabled = false));
 });
 

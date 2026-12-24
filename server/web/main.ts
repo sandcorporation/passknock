@@ -11,7 +11,7 @@ import {
 } from '@passknock/protocol';
 import { loadOrCreateDeviceKey, pinnedPublicKey, syncPins, type DeviceKey } from '@passknock/protocol/keystore';
 import { enroll } from './enroll.ts';
-import { askConfirmation, askSaved, askValues, STATUS, type Choice } from './form.ts';
+import { askConfirmation, askSaved, askValues, type Choice } from './form.ts';
 import { tabBar } from './manage.ts';
 import { browserPage, reopenIfOutdated } from './outdated.ts';
 import { watchPairings } from './pairing.ts';
@@ -20,8 +20,11 @@ import { resync } from './push.ts';
 import { watchRegistration } from './registration.ts';
 import { createRemember, removeSaved, wipeSaved, type Offer, type Remember } from './remember.ts';
 import { OPEN_REQUEST } from './sw-message.ts';
+import { t } from './texts.ts';
+import { localize } from '@passknock/protocol/texts';
 import { browserPasskeys, savedStore } from './vault.ts';
 
+localize(document, t);
 const root = document.querySelector<HTMLElement>('#app')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
 const pairing = document.querySelector<HTMLElement>('#pairing')!;
@@ -60,7 +63,7 @@ interface Screen {
   moved: boolean;
 }
 
-const DONE: Record<Choice['kind'], string> = { deny: '거절했습니다', close: '닫았습니다' };
+const DONE: Record<Choice['kind'], string> = { deny: t.denied, close: t.closed };
 
 type Acted = 'sent' | 'failed' | Choice['kind'];
 
@@ -144,7 +147,7 @@ async function follow(
       if (await reopenIfOutdated(browserPage)) return true;
       refused.add(screen.request.bundle.requestId);
       root.replaceChildren();
-      notice.textContent = '요청의 서명을 확인할 수 없습니다';
+      notice.textContent = t.badSignature;
       return true;
     }
     const watching = new AbortController();
@@ -162,14 +165,14 @@ async function follow(
     const acted = await Promise.race([answer(key, call, bundle, screen, watching, memory), elsewhere]);
     if (acted === 'failed') {
       watching.abort();
-      notice.textContent = '보내지 못했습니다';
+      notice.textContent = t.notSent;
       return false;
     }
     if (acted === 'deny' || acted === 'close') {
       notice.textContent = DONE[acted];
       return true;
     }
-    if (acted === 'sent') notice.textContent = '보냈습니다';
+    if (acted === 'sent') notice.textContent = t.sent;
     else {
       // 떠 있는 지문 창을 거두고, 늦은 결과가 이 화면에 닿지 않게 한다.
       watching.abort();
@@ -181,7 +184,7 @@ async function follow(
     if (!update) return true;
     if (!update.next) {
       const missed = await memory.end(update.status);
-      notice.textContent = missed ? `${STATUS[update.status]} · 이 휴대폰에는 저장되지 않음` : STATUS[update.status];
+      notice.textContent = missed ? `${t.status[update.status]} · ${t.notSavedOnPhone}` : t.status[update.status];
       return true;
     }
     screen = update.next;
@@ -222,7 +225,7 @@ async function run(): Promise<void> {
       tabs.hide();
       watching?.abort();
       watching = undefined;
-      notice.textContent = '등록되지 않은 기기';
+      notice.textContent = t.unknownDevice;
       await enroll(root, notice, key);
       resynced = false;
       path = '/api/requests';
@@ -232,7 +235,7 @@ async function run(): Promise<void> {
     tabs.show();
     if (!watching) {
       watching = new AbortController();
-      watchPairings(pairing, key, call, poll, watching.signal).catch(() => (notice.textContent = '서버에 연결할 수 없습니다'));
+      watchPairings(pairing, key, call, poll, watching.signal).catch(() => (notice.textContent = t.unreachable));
     }
     // 알림을 다시 알리지 못해도 요청은 보인다.
     if (!resynced) void resync(key).catch(() => {});
@@ -242,7 +245,7 @@ async function run(): Promise<void> {
     if (!next) {
       // 보일 수 없는 요청만 남으면 긴 대기가 바로 돌아오므로 여기서 멈춘다.
       if (requests.length > 0) return stop();
-      if (!notice.textContent) root.textContent = '대기 중인 요청이 없습니다';
+      if (!notice.textContent) root.textContent = t.noRequests;
       continue;
     }
     // 보내지 못한 요청이 다시 보이면 알림을 남겨 둔다.
@@ -263,5 +266,5 @@ async function run(): Promise<void> {
 // 서버가 새 판이면 답을 읽지 못해 여기로 온다.
 run().catch(async () => {
   stop();
-  if (!(await reopenIfOutdated(browserPage))) notice.textContent = '서버에 연결할 수 없습니다';
+  if (!(await reopenIfOutdated(browserPage))) notice.textContent = t.unreachable;
 });

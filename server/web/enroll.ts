@@ -4,22 +4,22 @@ import type { DeviceKey } from '@passknock/protocol/keystore';
 import { element } from './form.ts';
 import { inIphoneSafari } from './home-screen.ts';
 import { joinAsPhone } from './pairing.ts';
+import { t } from './texts.ts';
 
-const LOGIN_FAILURES: Record<string, string> = { denied: '허용되지 않은 사용자', failed: '로그인하지 못했습니다' };
-const WRONG_CODE = '설치 코드가 틀립니다';
+const LOGIN_FAILURES: Record<string, string> = t.loginFailures;
 
 /** OIDC 가 있으면 429 는 코드가 막힌 것이고, 없으면 틀린 답이 잦다는 것뿐이다. */
 function refusal(status: number, oidc: boolean): string {
-  if (status === 403) return WRONG_CODE;
-  if (status === 429) return oidc ? '설치 코드가 막혔습니다' : WRONG_CODE;
-  return '등록하지 못했습니다';
+  if (status === 403) return t.wrongCode;
+  if (status === 429) return oidc ? t.codeBlocked : t.wrongCode;
+  return t.notRegistered;
 }
 
 function homeScreenHint(): HTMLElement[] {
   const standalone =
     (navigator as { standalone?: boolean }).standalone === true || matchMedia('(display-mode: standalone)').matches;
   if (!inIphoneSafari({ userAgent: navigator.userAgent, standalone })) return [];
-  return [element('p', '홈 화면에 추가한 뒤 그 앱에서 등록하세요')];
+  return [element('p', t.addToHomeScreen)];
 }
 
 /** 등록을 마치면 풀린다. 로그인하러 가면 이 화면은 버려진다. */
@@ -38,14 +38,14 @@ export async function enroll(root: HTMLElement, notice: HTMLElement, key: Device
     };
 
     const connect = () => {
-      const button = element('button', '다른 휴대폰에 연결');
+      const button = element('button', t.connectOtherPhone);
       button.type = 'button';
       button.className = 'secondary';
       button.addEventListener('click', () => {
         joinAsPhone(root, notice, key)
           .then((joined) => (joined ? registered() : show()))
           .catch(() => {
-            notice.textContent = '연결하지 못했습니다';
+            notice.textContent = t.cannotConnect;
             show();
           });
       });
@@ -55,12 +55,12 @@ export async function enroll(root: HTMLElement, notice: HTMLElement, key: Device
     const installForm = () => {
       const form = element('form');
       form.autocomplete = 'off';
-      const caption = element('label', '설치 코드');
+      const caption = element('label', t.installCode);
       const input = element('input');
       Object.assign(input, { id: 'install-code', name: 'code', required: true, maxLength: 64 });
       input.setAttribute('autocapitalize', 'characters');
       caption.htmlFor = input.id;
-      const button = element('button', '등록');
+      const button = element('button', t.register);
       form.append(caption, input, button);
 
       const submit = async () => {
@@ -81,14 +81,14 @@ export async function enroll(root: HTMLElement, notice: HTMLElement, key: Device
         event.preventDefault();
         button.disabled = true;
         submit()
-          .catch(() => (notice.textContent = '서버에 연결할 수 없습니다'))
+          .catch(() => (notice.textContent = t.unreachable))
           .finally(() => (button.disabled = false));
       });
       return form;
     };
 
     const loginButton = () => {
-      const button = element('button', '로그인');
+      const button = element('button', t.logIn);
       button.addEventListener('click', () => location.assign('/auth/login'));
       return button;
     };

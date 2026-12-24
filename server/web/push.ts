@@ -8,6 +8,7 @@ import {
   type PushSubscriptionRequest,
 } from '@passknock/protocol';
 import type { DeviceKey } from '@passknock/protocol/keystore';
+import { t } from './texts.ts';
 
 const SUBSCRIPTION = '/api/push/subscription';
 
@@ -19,9 +20,9 @@ export function unavailable(): string | undefined {
   if (!('serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window)) {
     // iOS 는 홈 화면에 설치한 웹 앱에서만 푸시가 된다. iPadOS 는 Mac 으로 자신을 알린다.
     const ios = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1);
-    return ios ? '홈 화면에 추가하면 알림을 켤 수 있습니다' : '알림을 지원하지 않는 브라우저';
+    return ios ? t.homeScreenForNotifications : t.noNotificationSupport;
   }
-  return Notification.permission === 'denied' ? '브라우저에서 알림 차단됨' : undefined;
+  return Notification.permission === 'denied' ? t.notificationsBlocked : undefined;
 }
 
 async function registration(): Promise<ServiceWorkerRegistration> {
