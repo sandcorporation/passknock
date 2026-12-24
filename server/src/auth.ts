@@ -31,7 +31,8 @@ export interface DeviceAuth {
 export async function authenticateApiCall(
   { db, clock, audience }: DeviceAuth,
   call: { method: string; path: string; headers: IncomingHttpHeaders; body: string },
-  kind: DeviceKind,
+  /** 없으면 등록된 기기면 된다. */
+  kind?: DeviceKind,
 ): Promise<Device | undefined> {
   const header = (name: string): string => {
     const value = call.headers[name];
@@ -43,7 +44,7 @@ export async function authenticateApiCall(
   if (!nonce || nonce.length > 64 || !Number.isInteger(time) || Math.abs(now - time) > API_SKEW_MS) return undefined;
 
   const device = db.device(header(API_HEADERS.device));
-  if (device?.kind !== kind) return undefined;
+  if (!device || (kind && device.kind !== kind)) return undefined;
 
   const bytes = await apiSigningBytes({ audience, method: call.method, path: call.path, time, nonce, body: call.body });
   if (!(await verify(device.publicKey, header(API_HEADERS.signature), bytes))) return undefined;

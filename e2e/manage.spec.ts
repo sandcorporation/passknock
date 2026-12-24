@@ -1,7 +1,8 @@
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { Database } from '@passknock/server/db';
+import { deviceIdOf } from '@passknock/protocol';
+import { matchAndApprove, openSettings } from './devices.ts';
 import { createToken, connectAgent, expect, test } from './fixtures.ts';
 
 const NEW_CODE_COMMAND = fileURLToPath(new URL('../server/src/new-install-code.ts', import.meta.url));
@@ -63,10 +64,9 @@ test('마지막 휴대폰은 한 번 확인하고 폐기하며 새 설치 코드
 });
 
 test('폐기한 확장은 다시 붙기를 멈추고, 다시 짝지으면 붙는다', async ({ stack }) => {
-  const { context, phone, server, databasePath, keys } = stack;
-  const [worker] = context.serviceWorkers();
-  const page = await context.newPage();
-  await page.goto(`chrome-extension://${new URL(worker!.url()).host}/manifest.json`);
+  const { context, extension, phone, server, keys } = stack;
+  const settings = await context.newPage();
+  await openSettings(extension, settings);
 
   await phone.goto(server.url);
   await phone.getByRole('button', { name: '기기' }).click();
@@ -74,7 +74,7 @@ test('폐기한 확장은 다시 붙기를 멈추고, 다시 짝지으면 붙는
   await listed.getByRole('button', { name: '폐기' }).click();
   await expect(listed).toHaveCount(0);
   // 거절을 저장해 두어 서비스 워커가 다시 켜져도 붙지 않는다.
-  await page.evaluate(
+  await settings.evaluate(
     () =>
       new Promise<void>((resolve) => {
         const check = () => void chrome.storage.local.get('rejected').then(({ rejected }) => rejected && resolve());
@@ -83,11 +83,10 @@ test('폐기한 확장은 다시 붙기를 멈추고, 다시 짝지으면 붙는
       }),
   );
 
-  const db = new Database(databasePath);
-  const { id } = await db.addDevice('extension', keys.extension.publicKey, Date.now());
-  db.close();
   const from = server.logs.length;
-  await page.evaluate(() => chrome.storage.local.remove('rejected'));
-  await server.logged(`extension connected ${id}`, from);
-  await page.close();
+  await phone.getByRole('button', { name: '대기' }).click();
+  await settings.getByRole('button', { name: '다시 짝짓기' }).click();
+  await matchAndApprove(settings, phone);
+  await server.logged(`extension connected ${await deviceIdOf(keys.extension.publicKey)}`, from);
+  await settings.close();
 });

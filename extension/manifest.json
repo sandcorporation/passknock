@@ -5,5 +5,7 @@
   "minimum_chrome_version": "116",
   "permissions": ["alarms", "tabs", "scripting", "storage"],
   "host_permissions": ["<all_urls>"],
-  "background": { "service_worker": "background.js", "type": "module" }
+  "background": { "service_worker": "background.js", "type": "module" },
+  "options_ui": { "page": "options.html", "open_in_tab": true },
+  "action": {}
 }

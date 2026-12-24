@@ -3,6 +3,7 @@ import { PROTOCOL_VERSION, SealedAnswer, type PendingRequests } from '@passknock
 import { authenticateApiCall, type DeviceAuth } from './auth.ts';
 import { parseJson, readBody, send } from './http.ts';
 import type { ManageApi } from './manage-api.ts';
+import type { pairingApi } from './pairing-api.ts';
 import { hostOf, type LoginRequests, type PhoneResult } from './requests.ts';
 
 export const LONG_POLL_MS = 25_000;
@@ -10,13 +11,21 @@ export const LONG_POLL_MS = 25_000;
 const RESULT_STATUS: Record<PhoneResult, number> = { accepted: 204, unknown: 404, duplicate: 409, pc_offline: 410 };
 
 /** 휴대폰 API. 모든 호출에 등록된 휴대폰의 서명이 있어야 한다. */
-export function phoneApi(auth: DeviceAuth, requests: LoginRequests, manage: ManageApi) {
+export function phoneApi(
+  auth: DeviceAuth,
+  requests: LoginRequests,
+  manage: ManageApi,
+  pairing: ReturnType<typeof pairingApi>,
+) {
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> => {
     const body = await readBody(req);
     if (body === undefined) return send(res, 413);
     const call = { method: req.method ?? '', path: url.pathname + url.search, headers: req.headers, body };
     const phone = await authenticateApiCall(auth, call, 'phone');
     if (!phone) return send(res, 401);
+    if (url.pathname === '/api/pairing' || url.pathname.startsWith('/api/pairing/')) {
+      return pairing.approver(phone, req, res, url, body);
+    }
 
     if (req.method === 'GET' && url.pathname === '/api/requests') {
       const revoked = () => !auth.db.device(phone.id);

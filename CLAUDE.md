@@ -5,10 +5,10 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 ## 폴더
 | 곳 | 내용 |
 |---|---|
-| `protocol/` | 메시지 형식(버전 `v`), 요청·답의 서명과 암호화, IndexedDB 키 보관소. 서버·확장·휴대폰 웹이 같이 쓴다 |
-| `server/src/` | `auth`(토큰·기기 서명) · `oidc`·`web-login`(로그인·휴대폰 등록) · `install-code` · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api`·`manage-api`(기기·토큰·기록) · `revocation`(폐기) · `mcp` · `db` · `clock` |
+| `protocol/` | 메시지 형식(버전 `v`), 요청·답의 서명과 암호화, 짝짓기(`join`·`approve`·`voucher`), 기기 서명 호출, IndexedDB 키 보관소. 서버·확장·휴대폰 웹이 같이 쓴다 |
+| `server/src/` | `auth`(토큰·기기 서명) · `oidc`·`web-login`(로그인·휴대폰 등록) · `install-code` · `pairing`·`pairing-api`(짝짓기 중계) · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api`·`manage-api`(기기·토큰·기록) · `revocation`(폐기) · `mcp` · `db` · `clock` |
 | `server/web/` | 휴대폰 웹 |
-| `extension/src/` | `login`(순서) · `tabs`(전용 탭) · `page/`(칸 찾기·입력) · `connection`(서버) · `browser`(시험용 경계) |
+| `extension/src/` | `options`(설정·짝짓기 화면) · `login`(순서) · `tabs`(전용 탭) · `page/`(칸 찾기·입력) · `connection`(서버) · `browser`(시험용 경계) |
 | `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/` |
 | `scripts/ci/` | PR 검사의 계획·판정(`gate.ts`), 공개 저장소 검사, actionlint, 이미지 확인 |
 
@@ -31,7 +31,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 
 ## 지킬 것
 - 입력값·암호문·토큰을 DB 와 로그에 쓰지 않는다. 상태 까닭은 `StatusReason` 부호만
-- 상대의 공개 키는 고정해 둔 것만 믿는다. 서버가 실행 중에 주는 키를 쓰지 않는다
+- 상대의 공개 키는 고정해 둔 것만 믿는다. 서버가 실행 중에 주는 키는 확인 번호로 맞췄거나 고정한 휴대폰이 보증(`voucher`)한 것만 고정한다
 - 화면에 자기 설명 문구를 넣지 않는다. 문서의 그림은 Mermaid
 
 ## 공개 저장소

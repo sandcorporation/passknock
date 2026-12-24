@@ -1,5 +1,5 @@
-// 확장 짝짓기 화면이 없는 동안, 시험이 브라우저의 키 보관소를 직접 읽고 쓴다.
-import { expect, type Worker } from '@playwright/test';
+// 화면으로 하는 등록과 짝짓기, 그리고 브라우저 키 보관소 읽기.
+import { expect, type Page, type Worker } from '@playwright/test';
 import { KEYSTORE } from '@passknock/protocol/keystore';
 
 /** 페이지와 서비스 워커 */
@@ -34,22 +34,32 @@ export async function deviceKeyOf(target: Target): Promise<BrowserDevice> {
   return found!;
 }
 
-/** 상대의 공개 키를 고정한다. */
-export async function pin(target: Target, peer: { id: string; publicKey: string }): Promise<void> {
-  await target.evaluate(
-    ({ keystore, id, publicKey }) =>
-      new Promise<void>((resolve, reject) => {
-        const open = indexedDB.open(keystore.database, 1);
-        open.onsuccess = () => {
-          const transaction = open.result.transaction(keystore.peers, 'readwrite');
-          transaction.objectStore(keystore.peers).put(publicKey, id);
-          transaction.oncomplete = () => {
-            open.result.close();
-            resolve();
-          };
-          transaction.onerror = () => reject(new Error('pin'));
-        };
-      }),
-    { keystore: KEYSTORE, id: peer.id, publicKey: peer.publicKey },
-  );
+/** 로그인하고 설치 코드로 첫(또는 새로 낸 코드의) 휴대폰을 등록한다. */
+export async function registerPhone(phone: Page, serverUrl: string, installCode: string): Promise<void> {
+  await phone.goto(serverUrl);
+  await phone.getByRole('button', { name: '로그인' }).click();
+  await phone.getByLabel('설치 코드').fill(installCode);
+  await phone.getByRole('button', { name: '등록' }).click();
+  await expect(phone.getByText('대기 중인 요청이 없습니다')).toBeVisible();
+}
+
+export async function openSettings(extension: Worker, page: Page): Promise<void> {
+  await page.goto(`chrome-extension://${new URL(extension.url()).host}/options.html`);
+}
+
+/** 설정 화면에 서버 주소를 넣어 짝짓기를 시작한다. */
+export async function startPairing(settings: Page, serverUrl: string): Promise<void> {
+  await settings.getByLabel('개발 설정').check();
+  await settings.getByLabel('서버 주소').fill(serverUrl);
+  await settings.getByRole('button', { name: '짝짓기' }).click();
+}
+
+/** 두 화면의 확인 번호가 같은지 보고 새 기기에서 「같음」, 휴대폰에서 「승인」. */
+export async function matchAndApprove(joiner: Page, phone: Page): Promise<void> {
+  await phone.getByRole('button', { name: '번호 확인' }).click();
+  const code = phone.locator('#pairing .code');
+  await expect(code).toHaveText(/^\d{3} \d{3}$/);
+  await expect(joiner.getByText(await code.innerText())).toBeVisible();
+  await joiner.getByRole('button', { name: '같음' }).click();
+  await phone.getByRole('button', { name: '승인' }).click();
 }

@@ -318,6 +318,19 @@ describe('설치 코드로 휴대폰 등록', () => {
     expect(db.hasPhone()).toBe(true);
   });
 
+  it('로그인 세션이 있어도 서명 없이는 새 기기를 승인하지 못한다', async () => {
+    const phone = await loggedIn();
+    for (const action of ['commit', 'reveal', 'approve', 'deny']) {
+      const response = await phone.request(`/api/pairing/any/${action}`, {
+        method: 'POST',
+        body: '{}',
+        origin: PUBLIC_URL,
+      });
+      expect(response.status).toBe(401);
+    }
+    expect((await phone.request('/api/pairing')).status).toBe(401);
+  });
+
   it('휴대폰이 이미 있고 낸 코드가 없으면 세션으로는 아무것도 못 더한다', async () => {
     await db.addDevice('phone', (await generateSigningKey()).publicKey, now);
     const key = await generateSigningKey();

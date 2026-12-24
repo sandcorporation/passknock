@@ -1,4 +1,5 @@
-import { loadOrCreateDeviceKey, pinnedPublicKey } from '@passknock/protocol/keystore';
+import { deviceCall } from '@passknock/protocol';
+import { loadOrCreateDeviceKey, pairedServer, pinnedPublicKey, syncPins } from '@passknock/protocol/keystore';
 import { connect, webSocket, type Connection, type LoginMessage } from './connection.ts';
 import { createLogins } from './login.ts';
 import { chromeBrowser } from './tabs.ts';
@@ -15,11 +16,28 @@ function after(ms: number, run: () => void): () => void {
   return () => clearTimeout(timer);
 }
 
+/** 고정한 휴대폰의 키. 새 휴대폰은 이미 고정한 휴대폰의 보증이 있어야 고정한다. */
+async function phonePublicKey(deviceId: string): Promise<string | undefined> {
+  const known = await pinnedPublicKey(deviceId, 'phone');
+  if (known) return known;
+  const server = await pairedServer();
+  if (server) {
+    const key = await deviceKey;
+    await syncPins(server, { deviceId: key.deviceId, kind: 'extension' }, deviceCall(server, key)).catch(() => {});
+  }
+  const synced = await pinnedPublicKey(deviceId, 'phone');
+  if (!synced) {
+    await chrome.action.setBadgeText({ text: '!' });
+    await chrome.storage.local.set({ untrustedPhone: true });
+  }
+  return synced;
+}
+
 const logins = createLogins({
   browser: chromeBrowser,
   send: (message) => connection?.send(message),
   deviceKey: () => deviceKey,
-  pinnedPublicKey,
+  pinnedPublicKey: phonePublicKey,
   now: () => Date.now(),
   after,
 });
@@ -31,12 +49,13 @@ function onLogin(message: LoginMessage): void {
 }
 
 async function reconnect(): Promise<void> {
-  const { serverUrl, rejected } = await chrome.storage.local.get(['serverUrl', 'rejected']);
+  const server = await pairedServer();
+  const { rejected } = await chrome.storage.local.get('rejected');
   const key = await deviceKey;
   connection?.close();
   connection =
-    typeof serverUrl === 'string' && serverUrl && !rejected
-      ? connect(serverUrl, key, {
+    server && !rejected
+      ? connect(server, key, {
           open: webSocket,
           after,
           holding: logins.holding,
@@ -50,10 +69,10 @@ async function reconnect(): Promise<void> {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  // 서버 주소가 바뀌면 거절 표시를 지운다. 같은 서버와 다시 짝지을 때는 `rejected` 만 지운다.
-  if (changes.serverUrl) void chrome.storage.local.remove('rejected').then(reconnect);
-  else if (changes.rejected && !changes.rejected.newValue) void reconnect();
+  // 짝짓기를 마치면 `pairedAt` 이 바뀌고 거절 표시가 지워진다.
+  if (changes.pairedAt || (changes.rejected && !changes.rejected.newValue)) void reconnect();
 });
+chrome.action.onClicked.addListener(() => void chrome.runtime.openOptionsPage());
 // 브라우저를 켤 때 서비스 워커가 깨도록 듣는다. 연결은 아래 최상위 호출이 한다.
 chrome.runtime.onStartup.addListener(() => {});
 // 서비스 워커가 꺼졌으면 알람이 깨우고, 켜지며 아래 호출이 다시 붙는다.

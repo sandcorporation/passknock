@@ -7,6 +7,8 @@ import { EXTENSION_PATH, ExtensionLink } from './extension-link.ts';
 import { send } from './http.ts';
 import { MCP_PATH, mcpHandler } from './mcp.ts';
 import { manageApi } from './manage-api.ts';
+import { pairingApi } from './pairing-api.ts';
+import { Pairings } from './pairing.ts';
 import { phoneApi } from './phone-api.ts';
 import { LoginRequests } from './requests.ts';
 import { revocation } from './revocation.ts';
@@ -42,7 +44,9 @@ export function createApp({ db, publicUrl, oidc, clock = systemClock, log = () =
   link.bind(requests);
 
   const mcp = mcpHandler(db, requests);
-  const api = phoneApi(auth, requests, manageApi(auth, revocation(db, requests, link)));
+  const pairings = new Pairings(clock);
+  const pairing = pairingApi(auth, pairings);
+  const api = phoneApi(auth, requests, manageApi(auth, revocation(db, requests, link)), pairing);
   const closing = new AbortController();
   const login = oidc && webLogin(auth, oidc, log, closing.signal);
 
@@ -53,6 +57,8 @@ export function createApp({ db, publicUrl, oidc, clock = systemClock, log = () =
     const handle = async () => {
       if (url.pathname === MCP_PATH) return mcp(req, res);
       if (url.pathname.startsWith('/api/')) return api(req, res, url);
+      if (url.pathname === '/pair' || url.pathname.startsWith('/pair/')) return pairing.joiner(req, res, url);
+      if (url.pathname === '/devices/vouchers') return pairing.vouchers(req, res, url);
       if (login && url.pathname.startsWith('/auth/')) return login(req, res, url);
       if (url.pathname === '/healthz') return send(res, 200);
       return webFiles(req, res, url);
@@ -77,6 +83,7 @@ export function createApp({ db, publicUrl, oidc, clock = systemClock, log = () =
       new Promise((resolve) => {
         closing.abort();
         requests.close();
+        pairings.close();
         link.close();
         server.close(() => resolve());
         server.closeAllConnections();

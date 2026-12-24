@@ -14,7 +14,10 @@ const common: BuildOptions = {
 
 await Promise.all([
   build({ ...common, entryPoints: { background: 'extension/src/background.ts' }, outdir: 'extension/dist', format: 'esm' }),
+  build({ ...common, entryPoints: { options: 'extension/src/options.ts' }, outdir: 'extension/dist', format: 'esm' }),
   build({ ...common, entryPoints: { page: 'extension/src/page/entry.ts' }, outdir: 'extension/dist', format: 'iife' }),
   build({ ...common, entryPoints: { app: 'server/web/main.ts' }, outdir: 'server/web/dist', format: 'esm' }),
 ]);
-await cp(`${root}extension/manifest.json`, `${root}extension/dist/manifest.json`);
+for (const file of ['manifest.json', 'options.html']) {
+  await cp(`${root}extension/${file}`, `${root}extension/dist/${file}`);
+}

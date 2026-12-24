@@ -1,6 +1,7 @@
 // 대기 옆의 화면: 기기, 토큰, 기록. 볼 때마다 새로 읽는다.
 import {
   CreatedToken,
+  deviceCall,
   DeviceList,
   History,
   PROTOCOL_VERSION,
@@ -9,7 +10,6 @@ import {
   type TokenRequest,
 } from '@passknock/protocol';
 import type { DeviceKey } from '@passknock/protocol/keystore';
-import { signedFetch } from './api.ts';
 import { element } from './form.ts';
 
 const STATUS: Record<LoginStatus, string> = {
@@ -33,7 +33,7 @@ interface Screen {
 const date = (time: number) => new Date(time).toLocaleString('ko-KR');
 
 async function call({ key }: Screen, method: string, path: string, body = ''): Promise<unknown> {
-  const response = await signedFetch(key, method, path, body);
+  const response = await deviceCall(location.origin, key)(method, path, body);
   if (!response.ok) throw new Error('api');
   return response.status === 204 ? undefined : response.json();
 }

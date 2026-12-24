@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { deviceIdOf, type HistoryEntry, type LoginStatus } from '@passknock/protocol';
+import { deviceIdOf, Voucher, type HistoryEntry, type LoginStatus } from '@passknock/protocol';
 
 export type DeviceKind = 'phone' | 'extension';
 
@@ -52,6 +52,13 @@ const SCHEMA = `
     code_hash TEXT NOT NULL,
     failures INTEGER NOT NULL,
     created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS vouchers (
+    to_id TEXT NOT NULL,
+    subject_id TEXT NOT NULL,
+    signer_id TEXT NOT NULL,
+    voucher TEXT NOT NULL,
+    PRIMARY KEY (to_id, subject_id, signer_id)
   );
 `;
 
@@ -117,6 +124,18 @@ export class Database {
     return { id: row.id as string, kind: row.kind as DeviceKind, publicKey: row.public_key as string };
   }
 
+  /** 공개 키와 서명만 담긴다. */
+  putVoucher(voucher: Voucher, subjectId: string): void {
+    this.#db
+      .prepare('INSERT OR REPLACE INTO vouchers (to_id, subject_id, signer_id, voucher) VALUES (?, ?, ?, ?)')
+      .run(voucher.to, subjectId, voucher.signerId, JSON.stringify(voucher));
+  }
+
+  vouchersFor(deviceId: string): Voucher[] {
+    const rows = this.#db.prepare('SELECT voucher FROM vouchers WHERE to_id = ?').all(deviceId);
+    return rows.map((row) => Voucher.parse(JSON.parse(row.voucher as string)));
+  }
+
   devices(): (Listed & { kind: DeviceKind })[] {
     return this.#db
       .prepare('SELECT id, kind, created_at FROM devices ORDER BY created_at, id')
@@ -124,8 +143,10 @@ export class Database {
       .map((row) => ({ id: row.id as string, kind: row.kind as DeviceKind, createdAt: row.created_at as number }));
   }
 
-  /** 있던 것을 지웠으면 참 */
+  /** 있던 것을 지웠으면 참. 그 기기에게 한, 그 기기에 대한 보증도 지운다. */
   deleteDevice(id: string): boolean {
+    // 그 기기가 서명한 보증은 남긴다. 휴대폰을 바꾼 뒤에도 아직 받지 못한 기기가 새 휴대폰을 고정할 수 있어야 한다.
+    this.#db.prepare('DELETE FROM vouchers WHERE to_id = ? OR subject_id = ?').run(id, id);
     return this.#db.prepare('DELETE FROM devices WHERE id = ?').run(id).changes === 1;
   }
 
