@@ -268,7 +268,7 @@ describe('승인 뒤 잇기', () => {
     await my.login();
     const memory = my.request();
     const first = asks(A, 'username');
-    await expect(memory.offer(first)).resolves.toEqual({ saved: true, hide: false });
+    await expect(memory.offer(first)).resolves.toEqual({ saved: true, hide: true });
     await expect(memory.approve()).resolves.toEqual({ username: CREDENTIALS.username });
     memory.sent(first, { username: CREDENTIALS.username });
 
@@ -354,6 +354,12 @@ describe('거절 뒤', () => {
     const my = phone();
 
     await expect(my.request().offer(asks(A, 'password'))).resolves.toEqual({ saved: false, hide: true });
+  });
+
+  it('아이디만 묻는 화면도 칸을 숨긴다', async () => {
+    const my = phone();
+
+    await expect(my.request().offer(asks(A, 'username'))).resolves.toEqual({ saved: false, hide: true });
   });
 });
 

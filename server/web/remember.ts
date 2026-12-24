@@ -101,7 +101,7 @@ export function createRemember(vault: Vault) {
       saved: screen.row !== undefined,
       ...(resumable && { resume: pick(unlocked!, kinds) }),
       ...(savable && { keep: checked }),
-      hide: asksPassword,
+      hide: true,
     };
   }
 

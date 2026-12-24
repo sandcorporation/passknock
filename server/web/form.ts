@@ -87,8 +87,38 @@ export function askSaved(root: HTMLElement, bundle: RequestBundle): Promise<Save
   });
 }
 
+const withoutBreaks = (value: string): string => value.replace(/[\r\n]/g, '');
+
+/**
+ * `<input>` 처럼 움직이는 한 줄 `<textarea>`. Safari 의 로그인 자동 완성은 `<input>` 을 대상으로 한다고 보고 피한다.
+ */
+function lineField(form: HTMLFormElement): HTMLTextAreaElement {
+  const field = element('textarea');
+  field.rows = 1;
+  field.wrap = 'off';
+  field.enterKeyHint = 'go';
+  field.addEventListener('keydown', (event) => {
+    // WebKit 은 조합을 끝내는 Enter 를 `isComposing` 없이 229 로 알리기도 한다.
+    if (event.key !== 'Enter' || event.isComposing || event.keyCode === 229) return;
+    event.preventDefault();
+    form.requestSubmit();
+  });
+  field.addEventListener('beforeinput', (event) => {
+    if (event.inputType === 'insertLineBreak' || event.inputType === 'insertParagraph') event.preventDefault();
+  });
+  field.addEventListener('input', () => {
+    // 값을 다시 넣으면 되돌리기가 끊긴다. 줄바꿈이 들어왔을 때만 고친다.
+    const value = withoutBreaks(field.value);
+    if (value === field.value) return;
+    const caret = withoutBreaks(field.value.slice(0, field.selectionEnd)).length;
+    field.value = value;
+    field.setSelectionRange(caret, caret);
+  });
+  return field;
+}
+
 /** 암호 관리자가 알아볼 이름·`autocomplete` 를 빼고, 키보드가 값을 배우지 않게 한다. */
-function hideFromManagers(input: HTMLInputElement): void {
+function hideFromManagers(input: HTMLInputElement | HTMLTextAreaElement): void {
   input.removeAttribute('name');
   input.setAttribute('autocomplete', 'off');
   input.setAttribute('autocorrect', 'off');
@@ -112,11 +142,12 @@ export function askValues(
   const inputs = bundle.fieldKinds.map((kind, index) => {
     const { label, type, autocomplete } = FIELDS[kind];
     const hidden = hide && kind !== 'code';
-    const input = element('input');
-    // WebKit 은 한 번이라도 `password` 였던 칸의 암호를 저장하자고 묻는다. 가릴 수 있으면 가린 글자 칸으로 처음부터 만든다.
-    const masked = hidden && kind === 'password' && CSS.supports('-webkit-text-security', 'disc');
-    if (masked) input.style.setProperty('-webkit-text-security', 'disc');
-    Object.assign(input, { name: kind, id: hidden ? `field-${index}` : kind, type: masked ? 'text' : type, required: true });
+    // 글자 가림을 모르는 브라우저는 비밀번호를 `<textarea>` 에 받을 수 없어, 칸을 바꾸지 않는다.
+    const asLine = hidden && CSS.supports('-webkit-text-security', 'disc');
+    // WebKit 은 한 번이라도 `password` 였던 칸의 암호를 저장하자고 묻는다. 가릴 수 있으면 처음부터 가린 칸으로 만든다.
+    const input = asLine ? lineField(form) : Object.assign(element('input'), { name: kind, type });
+    if (asLine && kind === 'password') input.style.setProperty('-webkit-text-security', 'disc');
+    Object.assign(input, { id: hidden ? `field-${index}` : kind, required: true });
     input.setAttribute('autocomplete', autocomplete);
     input.setAttribute('autocapitalize', 'none');
     if (hidden) hideFromManagers(input);
@@ -149,7 +180,7 @@ export function askValues(
       'submit',
       (event) => {
         event.preventDefault();
-        const values: FieldValues = Object.fromEntries(inputs.map(([kind, input]) => [kind, input.value]));
+        const values: FieldValues = Object.fromEntries(inputs.map(([kind, input]) => [kind, withoutBreaks(input.value)]));
         settle({ kind: 'values', values, ...(keep !== undefined && { keep: box.checked }) });
       },
       { once: true },
