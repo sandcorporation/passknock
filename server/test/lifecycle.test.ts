@@ -1,5 +1,5 @@
 // 요청의 수명과 제한. MCP 도구, 휴대폰 API, 확장 소켓에서 본다.
-import { sealAnswer, type SignedRequest } from '@passknock/protocol';
+import { sealAnswer, verifyRequest, type SignedRequest } from '@passknock/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WAIT_MS } from '../src/mcp.ts';
 import { LONG_POLL_MS } from '../src/phone-api.ts';
@@ -324,6 +324,27 @@ describe('여러 화면', () => {
     const { login } = await server.signedLogin();
     expect((await server.call(server.phone, 'GET', '/api/requests/nope?screen=x')).status).toBe(404);
     expect((await fetch(`http://${server.base}/api/requests/${login.id}?screen=x`)).status).toBe(401);
+  });
+});
+
+describe('`retriesLeft` 를 모르는 확장', () => {
+  it('묶음이 휴대폰에 그대로 가서 서명이 맞고, 첫 거절에서 바로 rejected 다', async () => {
+    const agent = await server.agent();
+    const { link, login, request } = await server.signedLogin(agent.id);
+    const [shown] = (await pendingList()).requests as SignedRequest[];
+    expect(shown).toStrictEqual(request);
+    await expect(verifyRequest(shown!, server.extension.publicKey, server.time.clock.now())).resolves.toEqual(
+      request.bundle,
+    );
+
+    const sealed = JSON.stringify(await sealAnswer(request.bundle, { password: 'x' }, server.phone));
+    expect((await act(request, 'answer', sealed)).status).toBe(204);
+    await link.next();
+    link.send({ v: 1, type: 'login.status', requestId: login.id, status: 'rejected' });
+    await link.heard();
+
+    await expect(agent.login('wait_login', { id: login.id })).resolves.toEqual({ id: login.id, status: 'rejected' });
+    expect((await pendingList()).requests).toEqual([]);
   });
 });
 

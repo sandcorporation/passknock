@@ -5,7 +5,16 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { chromium, devices, expect, test as base, type BrowserContext, type Page, type Worker } from '@playwright/test';
+import {
+  chromium,
+  devices,
+  expect,
+  test as base,
+  type BrowserContext,
+  type CDPSession,
+  type Page,
+  type Worker,
+} from '@playwright/test';
 import { deviceIdOf } from '@passknock/protocol';
 import { startFakeOidc } from '../server/test/fake-oidc.ts';
 import { deviceKeyOf, matchAndApprove, openSettings, registerPhone, startPairing, type BrowserDevice } from './devices.ts';
@@ -177,6 +186,45 @@ async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: stri
   await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
+export interface Authenticator {
+  /** 지문을 댄 일. 패스키를 만든 것(`create`)과 읽은 것(`get`) */
+  touches: string[];
+  /** 거짓이면 지문 창이 취소된 것처럼 끝난다. */
+  verify(ok: boolean): Promise<void>;
+  remove(): Promise<void>;
+}
+
+/** 휴대폰 화면에 플랫폼 가상 인증기를 붙인다. */
+export async function addAuthenticator(phone: Page, hasPrf: boolean): Promise<Authenticator> {
+  const cdp: CDPSession = await phone.context().newCDPSession(phone);
+  await cdp.send('WebAuthn.enable');
+  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      ctap2Version: 'ctap2_1',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+      hasPrf,
+    },
+  });
+  const touches: string[] = [];
+  cdp.on('WebAuthn.credentialAdded', () => touches.push('create'));
+  cdp.on('WebAuthn.credentialAsserted', () => touches.push('get'));
+  return {
+    touches,
+    async verify(isUserVerified) {
+      await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified });
+    },
+    async remove() {
+      await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
+      await cdp.detach();
+    },
+  };
+}
+
 /** 시험 하나가 쓰는 주소를 붙이고, 끝나면 그 시험이 만든 요청을 거둔다. */
 async function withStack(rig: Rig, use: (stack: Stack) => Promise<void>): Promise<void> {
   if (rig.opened() >= OPENED_PER_SERVER) await rig.restart();
@@ -198,7 +246,16 @@ async function withStack(rig: Rig, use: (stack: Stack) => Promise<void>): Promis
   for (const id of made) await rig.mcp('cancel_login', { id });
 }
 
-export const test = base.extend<{ stack: Stack; freshStack: Stack; cachingStack: Stack }, { rig: Rig }>({
+interface Fixtures {
+  stack: Stack;
+  freshStack: Stack;
+  cachingStack: Stack;
+  /** 가상 인증기의 PRF */
+  hasPrf: boolean;
+  authenticator: Authenticator;
+}
+
+export const test = base.extend<Fixtures, { rig: Rig }>({
   rig: [
     // Playwright 는 첫 인자가 객체 분해 꼴이어야 한다.
     // eslint-disable-next-line no-empty-pattern
@@ -207,6 +264,22 @@ export const test = base.extend<{ stack: Stack; freshStack: Stack; cachingStack:
   ],
 
   stack: async ({ rig }, use) => withStack(rig, use),
+
+  hasPrf: true,
+
+  /** 휴대폰 화면은 시험끼리 함께 써, 끝나면 인증기와 저장값을 치운다. */
+  authenticator: async ({ stack, hasPrf }, use) => {
+    const { phone } = stack;
+    const added = await addAuthenticator(phone, hasPrf);
+    await use(added);
+    await added.remove();
+    await phone.evaluate(
+      () =>
+        new Promise((resolve) => {
+          indexedDB.deleteDatabase('passknock-saved').onsuccess = resolve;
+        }),
+    );
+  },
 
   /** 휴대폰 목록이나 페어링을 어지럽히는 시험은 제 것을 따로 띄운다. */
   freshStack: [

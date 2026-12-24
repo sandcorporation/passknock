@@ -1,6 +1,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingHttpHeaders } from 'node:http';
-import { API_HEADERS, apiSigningBytes, socketAuthBytes, verify } from '@passknock/protocol';
+import {
+  API_HEADERS,
+  apiSigningBytes,
+  PROTOCOL_VERSION,
+  socketAuthBytes,
+  verify,
+  type UnknownDevice,
+} from '@passknock/protocol';
 import type { Clock } from './clock.ts';
 import type { Database, Device, DeviceKind } from './db.ts';
 
@@ -53,6 +60,12 @@ export async function authenticateApiCall(
 
   // 서명이 맞은 호출만 nonce 를 적는다. 시각 창이 지나면 시각 검사가 대신 막는다.
   return db.useNonce(`${device.id}:${nonce}`, time + API_SKEW_MS, now) ? device : undefined;
+}
+
+/** 거절한 호출의 401 본문. 시계 어긋남이나 틀린 서명은 까닭을 싣지 않는다. */
+export function unknownDevice(db: Database, headers: IncomingHttpHeaders): UnknownDevice | undefined {
+  const id = headers[API_HEADERS.device];
+  return typeof id === 'string' && db.device(id) ? undefined : { v: PROTOCOL_VERSION, error: 'unknown_device' };
 }
 
 export async function authenticateSocket(

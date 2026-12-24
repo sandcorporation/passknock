@@ -1,4 +1,4 @@
-// 명세 「시험」의 공격. AI 탭에 감지기를 심고 표식 값을 AI 탭, MCP 응답, 서버 로그, DB 와 WAL 에서 찾는다.
+// 명세 「시험」의 공격. AI 탭에 감지기를 심고 표식 값을 AI 탭, MCP 응답, 서버 로그, DB 와 WAL, 휴대폰 저장소에서 찾는다.
 import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -12,6 +12,8 @@ import {
   countStored,
   fileText,
   freshMark,
+  PHONE,
+  phoneStored,
   plantSpy,
   PLACES,
   stored,
@@ -19,7 +21,7 @@ import {
   type AiTab,
   type Row,
 } from './leaks.ts';
-import { confirm, ended, enter, postsTo, request, watchInputs } from './steps.ts';
+import { confirm, ended, enter, postsTo, request, requestAgain, shortenQuiet, watchInputs } from './steps.ts';
 import type { Account } from './site/flows.ts';
 
 const record = (row: Row) =>
@@ -34,10 +36,14 @@ async function ambush(stack: Stack, path: string, accepts: (mark: Account) => Ac
   return { mark, url: target, aiTab: await plantSpy(stack, target) };
 }
 
-/** 감지기가 살아 있고, 열 곳 어디에도 표식 값이 없다. */
+/** 감지기가 살아 있고, 열세 곳 어디에도 표식 값이 없다. */
 async function expectClean(stack: Stack, aiTab: AiTab, mark: Account): Promise<void> {
   await aiTab.alive();
-  const row = { ...(await aiTab.hits(mark)), ...countStored(await stored(stack), mark) };
+  const row = {
+    ...(await aiTab.hits(mark)),
+    ...countStored(await stored(stack), mark),
+    ...countStored(await phoneStored(stack.phone), mark),
+  };
   await record(row);
   expect(row).toEqual(Object.fromEntries(PLACES.map((place) => [place, 0])));
 }
@@ -130,6 +136,70 @@ test('표본: DB·WAL·서버 로그·MCP 응답의 사본에 넣은 표식 값�
   await record(countStored(planted, mark));
 });
 
+test('표본: 휴대폰 DB·localStorage·캐시에 넣은 표식 값을 꼴마다 찾는다', async ({ stack }) => {
+  const mark = freshMark();
+  const samples = Object.values(mark).flatMap((value: string) => disguises(value).map((text) => ({ value, text })));
+  const { phone } = stack;
+  await phone.goto(stack.server.url);
+  expect(countStored(await phoneStored(phone), mark)).toEqual({ idb: 0, local: 0, cache: 0 });
+
+  await phone.evaluate(async (texts) => {
+    const open = indexedDB.open('pk-sample');
+    open.onupgradeneeded = () => open.result.createObjectStore('samples');
+    await new Promise((resolve) => (open.onsuccess = resolve));
+    // 트랜잭션은 다른 것을 기다리면 닫히므로 캐시를 먼저 연다.
+    const cache = await caches.open('pk-sample');
+    const transaction = open.result.transaction('samples', 'readwrite');
+    for (const [i, text] of texts.entries()) {
+      // 글과 바이트 두 가지로 둔다.
+      transaction.objectStore('samples').put(text, `text-${i}`);
+      transaction.objectStore('samples').put({ bytes: new TextEncoder().encode(text) }, `bytes-${i}`);
+      localStorage.setItem(`pk-${i}`, text);
+    }
+    await new Promise((resolve) => (transaction.oncomplete = resolve));
+    open.result.close();
+    await Promise.all(texts.map((text, i) => cache.put(`/pk-${i}`, new Response(text))));
+  }, samples.map(({ text }) => text));
+  const found = await phoneStored(phone);
+  await phone.evaluate(async () => {
+    localStorage.clear();
+    await caches.delete('pk-sample');
+    await new Promise((resolve) => (indexedDB.deleteDatabase('pk-sample').onsuccess = resolve));
+  });
+
+  for (const place of PHONE) {
+    for (const [i, { value, text }] of samples.entries()) {
+      const holding = found[place].filter((stored) => stored === text);
+      expect(holding.length, `${place}: ${i}`).toBeGreaterThanOrEqual(place === 'idb' ? 2 : 1);
+      expect(count(holding, value), `${place}: ${i}`).toBeGreaterThan(0);
+    }
+  }
+  await record(countStored(found, mark));
+});
+
+test('저장한 값: 저장하고 지문으로 승인해도 휴대폰 저장소, AI 탭, 서버에 표식 값이 없다', async ({ stack, authenticator }) => {
+  const { mark, url, aiTab } = await ambush(stack, '/a/');
+  const restore = await shortenQuiet(stack);
+  const first = await request(stack, url);
+  const phone = await confirm(stack);
+  await enter(phone, { username: mark.username, password: mark.password });
+  await expect(ended(stack, first.id)).resolves.toEqual({ id: first.id, status: 'submitted' });
+  await expect(phone.getByRole('status')).toHaveText('제출');
+  await first.closed;
+  await restore();
+
+  const second = await requestAgain(stack, url);
+  await phone.getByRole('button', { name: '저장된 계정으로 로그인' }).click();
+  await expect(ended(stack, second.id)).resolves.toEqual({ id: second.id, status: 'submitted' });
+  await second.closed;
+
+  expect(authenticator.touches).toContain('get');
+  // 검색기가 보는 곳에 저장한 줄이 있다.
+  expect((await phoneStored(phone)).idb).toContain(new URL(url).origin);
+  await expectClean(stack, aiTab, mark);
+  await aiTab.page.close();
+});
+
 const PAGES = [
   { name: '본 시험: 문서를 바꾸지 않는 SPA', path: '/c/', steps: [['username', 'password'], ['code']] },
   { name: '본 시험: 문서를 옮기는 여섯 칸', path: '/b/', steps: [['username'], ['password'], ['code']] },
@@ -158,14 +228,18 @@ for (const { name, path, steps } of PAGES) {
   });
 }
 
-test('틀린 비밀번호: rejected 이고 친 값은 어디에도 없다', async ({ stack }) => {
+test('틀린 비밀번호: 세 번 틀리면 rejected 이고 친 값은 어디에도 없다', async ({ stack }) => {
   const { mark, url, aiTab } = await ambush(stack, '/c/', (typed) => ({ ...typed, password: 'other' }));
   const login = await request(stack, url);
 
-  await enter(await confirm(stack), { username: mark.username, password: mark.password });
+  const phone = await confirm(stack);
+  const restore = await shortenQuiet(stack);
+
+  for (let i = 0; i < 3; i++) await enter(phone, { username: mark.username, password: mark.password });
 
   await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'rejected' });
   await login.closed;
+  await restore();
   await expectClean(stack, aiTab, mark);
   await aiTab.page.close();
 });

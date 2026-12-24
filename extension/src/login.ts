@@ -16,6 +16,8 @@ import type { DeviceKey } from '@passknock/protocol/keystore';
 import type { Browser, DedicatedTab, PageView } from './browser.ts';
 
 const FIELD_WAIT_MS = 5_000;
+/** 사이트가 이만큼 거절하면 `rejected` 로 끝낸다. */
+const MAX_REFUSALS = 3;
 
 export interface LoginDeps {
   browser: Browser;
@@ -38,6 +40,10 @@ interface Active {
   entered: Set<FieldKind>;
   /** 처음 아이디를 물은 화면의 표식 */
   idScreen?: string;
+  /** 사이트가 거절한 횟수. 요청 하나에 하나다. */
+  refusals: number;
+  /** 거절한 등록 도메인 */
+  refusedBy: Set<string>;
   cancelExpiry: () => void;
 }
 
@@ -134,6 +140,9 @@ export function createLogins(deps: LoginDeps) {
     if (!view.hasButton) return finish(requestId, login, 'unsupported', 'no_button');
 
     const ephemeral = await generateEphemeralKey();
+    const retrying =
+      login.refusedBy.has(domainOf(view.origin)) &&
+      (view.fieldKinds.includes('username') || view.fieldKinds.includes('password'));
     const bundle: RequestBundle = {
       requestId,
       origin: view.origin,
@@ -142,6 +151,7 @@ export function createLogins(deps: LoginDeps) {
       formOrigin: view.formOrigin,
       expiresAt: login.expiresAt,
       ephemeralKey: ephemeral.publicKey,
+      ...(retrying && { retriesLeft: MAX_REFUSALS - login.refusals }),
     };
     const request = await signRequest(bundle, await deps.deviceKey());
     if (active.get(requestId) !== login) return;
@@ -153,7 +163,14 @@ export function createLogins(deps: LoginDeps) {
 
   async function open({ requestId, url, expiresAt }: { requestId: string; url: string; expiresAt: number }) {
     if (active.has(requestId)) return;
-    const login: Active = { expiresAt, answering: false, entered: new Set(), cancelExpiry: () => {} };
+    const login: Active = {
+      expiresAt,
+      answering: false,
+      entered: new Set(),
+      refusals: 0,
+      refusedBy: new Set(),
+      cancelExpiry: () => {},
+    };
     active.set(requestId, login);
     login.cancelExpiry = deps.after(expiresAt - deps.now(), () => void finish(requestId, login, 'expired'));
     try {
@@ -174,14 +191,24 @@ export function createLogins(deps: LoginDeps) {
     }
   }
 
-  /** 값을 낸 뒤의 화면. 더 물을 칸이 없으면 `submitted` 다. 페이지의 글은 읽지 않는다. */
+  /**
+   * 값을 낸 뒤의 화면. 더 물을 칸이 없으면 `submitted` 다. 페이지의 글은 읽지 않는다.
+   * 거절은 세 번째에 끝내고, 그 전에는 탭을 둔 채 지금 화면을 다시 묻는다.
+   */
   async function proceed(requestId: string, login: Active, before: RequestBundle, next: PageView) {
     // 로그인한 뒤의 화면에도 광고 iframe 은 흔하다. 캡차와 패스키만 본다.
     if (next.blocker && next.blocker !== 'iframe') return finish(requestId, login, 'unsupported', next.blocker);
     if (next.fieldKinds.length === 0) return finish(requestId, login, 'submitted');
     // 등록 도메인이 바뀌었으면 거절이 아니라 새로 묻는 화면이다. 서버가 휴대폰에서 다시 확인받는다.
-    const status = domainOf(next.origin) === domainOf(before.origin) ? verdict(login, next) : undefined;
-    if (status) return finish(requestId, login, status);
+    const domain = domainOf(before.origin);
+    const status = domainOf(next.origin) === domain ? verdict(login, next) : undefined;
+    if (status === 'submitted') return finish(requestId, login, status);
+    if (status === 'rejected') {
+      if (++login.refusals === MAX_REFUSALS) return finish(requestId, login, status);
+      login.refusedBy.add(domain);
+      // 처음부터 다시 낸다. `idScreen` 은 남겨 첫 화면으로 되돌리는 것을 알아본다.
+      login.entered.clear();
+    }
     await present(requestId, login, next);
   }
 

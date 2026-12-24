@@ -2,6 +2,7 @@
 import type { Page } from '@playwright/test';
 import { apiSigningBytes, API_HEADERS, deviceIdOf, PendingRequests, toBase64Url } from '@passknock/protocol';
 import { KEYSTORE } from '@passknock/protocol/keystore';
+import { QUIET_MS } from '../extension/src/settle.ts';
 import { deviceKeyOf } from './devices.ts';
 import { expect, type LoginState, type Stack } from './fixtures.ts';
 
@@ -14,6 +15,12 @@ export async function request(stack: Stack, url: string) {
   expect(requested.status).toBe('pending');
   const dedicated = await opened;
   return { id: requested.id, dedicated, closed: dedicated.waitForEvent('close') };
+}
+
+/** 앞의 로그인이 남긴 사이트 세션을 버리고 다시 요청한다. */
+export async function requestAgain(stack: Stack, url: string) {
+  await stack.context.clearCookies();
+  return request(stack, url);
 }
 
 /** 휴대폰에서 처음 보는 주소를 확인한다. */
@@ -48,6 +55,22 @@ export async function ended(stack: Stack, id: string): Promise<LoginState> {
   do state = await stack.mcp('wait_login', { id });
   while (state.status === 'pending' || state.status === 'needs_code');
   return state;
+}
+
+/**
+ * 아무것도 바뀌지 않는 화면은 조용한 시간이 지나야 거절로 본다. 확장의 그 타이머를 당기고, 돌려준 함수로 되돌린다.
+ * 사이트가 문서를 옮기지 않고 모든 값을 거절하는 시험, 저장값을 만드는 준비 걸음, 확장의 판단 시간을 보지 않는
+ * 문서를 옮기는 사이트의 걸음에서만 쓴다.
+ */
+export async function shortenQuiet(stack: Stack): Promise<() => Promise<void>> {
+  await stack.extension.evaluate((quiet) => {
+    const real = globalThis.setTimeout;
+    Object.assign(globalThis, {
+      pkRestoreTimers: () => (globalThis.setTimeout = real),
+      setTimeout: (run: () => void, ms?: number) => real(run, ms === quiet ? quiet / 5 : ms),
+    });
+  }, QUIET_MS);
+  return () => stack.extension.evaluate(() => (globalThis as unknown as { pkRestoreTimers(): void }).pkRestoreTimers());
 }
 
 /** 이 주소의 호스트가 받은 POST 의 경로 */

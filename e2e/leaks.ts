@@ -1,4 +1,4 @@
-// 표식 값이 새는지 본다: AI 탭에 심는 감지기와, 서버 밖으로 남는 것의 검색기.
+// 표식 값이 새는지 본다: AI 탭에 심는 감지기와, 서버 밖과 휴대폰 저장소에 남는 것의 검색기.
 import { randomInt, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
@@ -46,7 +46,8 @@ const total = (texts: string[], mark: Account) =>
 
 export const AI_DETECTORS = ['input', 'keydown', 'fetch', 'xhr', 'poll', 'channel'] as const;
 export const STORES = ['mcp', 'log', 'db', 'wal'] as const;
-export const PLACES = [...AI_DETECTORS, ...STORES];
+export const PHONE = ['idb', 'local', 'cache'] as const;
+export const PLACES = [...AI_DETECTORS, ...STORES, ...PHONE];
 export type Place = (typeof PLACES)[number];
 type Seen = Record<(typeof AI_DETECTORS)[number], string[]>;
 
@@ -179,11 +180,54 @@ export async function stored(stack: Stack): Promise<Record<(typeof STORES)[numbe
   };
 }
 
+/** 휴대폰 화면의 출처에 남는 세 곳. 모든 DB, localStorage, 캐시의 글이고 바이트는 latin1 글로 바꾼다. */
+export function phoneStored(phone: Page): Promise<Record<(typeof PHONE)[number], string[]>> {
+  return phone.evaluate(async () => {
+    const texts = async (value: unknown): Promise<string[]> => {
+      if (value instanceof Blob) return texts(await value.arrayBuffer());
+      if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) {
+        const bytes = ArrayBuffer.isView(value)
+          ? new Uint8Array(value.buffer, value.byteOffset, value.byteLength)
+          : new Uint8Array(value);
+        return [Array.from(bytes, (byte) => String.fromCharCode(byte)).join('')];
+      }
+      if (value instanceof Map || value instanceof Set) return texts([...value]);
+      if (value && typeof value === 'object') return (await Promise.all(Object.entries(value).flat().map(texts))).flat();
+      return [String(value)];
+    };
+    const done = <T>(request: IDBRequest<T>) =>
+      new Promise<T>((resolve, reject) => {
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(new Error('indexeddb'));
+      });
+
+    const idb: string[] = [];
+    for (const { name } of await indexedDB.databases()) {
+      const database = await done(indexedDB.open(name!));
+      for (const store of database.objectStoreNames) {
+        const objects = database.transaction(store).objectStore(store);
+        const found = await Promise.all([done(objects.getAllKeys()), done(objects.getAll())]);
+        idb.push(name!, store, ...(await texts(found)));
+      }
+      database.close();
+    }
+    const cache: string[] = [];
+    for (const name of await caches.keys()) {
+      const opened = await caches.open(name);
+      for (const request of await opened.keys()) {
+        const response = (await opened.match(request))!;
+        cache.push(name, request.url, ...(await texts([...response.headers])), ...(await texts(await response.blob())));
+      }
+    }
+    return { idb, local: Object.entries({ ...localStorage }).flat() as string[], cache };
+  });
+}
+
 export type Row = Partial<Record<Place, number>>;
 
-export function countStored(found: Awaited<ReturnType<typeof stored>>, mark: Account): Record<(typeof STORES)[number], number> {
-  return Object.fromEntries(STORES.map((place) => [place, total(found[place], mark)])) as Record<
-    (typeof STORES)[number],
-    number
-  >;
+/** 곳마다 `mark` 를 본 횟수 */
+export function countStored<K extends string>(found: Record<K, string[]>, mark: Account): Record<K, number> {
+  return Object.fromEntries(
+    Object.entries<string[]>(found).map(([place, texts]) => [place, total(texts, mark)]),
+  ) as Record<K, number>;
 }

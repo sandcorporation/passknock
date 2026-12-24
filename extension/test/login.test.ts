@@ -281,20 +281,54 @@ describe('여러 화면', () => {
     expect(requests(run.sent).map((r) => r.bundle.documentId)).toEqual(['DOC-2']);
   });
 
-  const refusals: [string, PageView[], PageView[]][] = [
-    ['비밀번호를 다시 묻는다', [VIEW], [{ ...VIEW, documentId: 'DOC-2' }]],
-    ['처음의 아이디 화면으로 되돌린다', [ID], [PASSWORD, ID]],
-    ['아이디를 다시 묻는다', [ID], [ID]],
-    ['다음 화면에서 비밀번호를 다시 묻는다', [PASSWORD], [CODE, PASSWORD]],
+  /** 처음 화면과, 거절 한 번에 답하는 화면마다 그 뒤에 오는 화면 */
+  const refusals: [string, PageView, PageView[]][] = [
+    ['비밀번호를 다시 묻는다', VIEW, [{ ...VIEW, documentId: 'DOC-2' }]],
+    ['처음의 아이디 화면으로 되돌린다', ID, [PASSWORD, ID]],
+    ['아이디를 다시 묻는다', ID, [ID]],
+    ['다음 화면에서 비밀번호를 다시 묻는다', PASSWORD, [CODE, PASSWORD]],
   ];
 
-  it.each(refusals)('%s: rejected 로 닫고 더 묻지 않는다', async (_, first, after) => {
-    const screens = after.length;
-    const run = await setup(first, undefined, { after });
-    for (let i = 0; i < screens; i++) await answer(run);
+  it.each(refusals)('%s: 두 번은 탭을 두고 다시 묻고 세 번째에 rejected 로 닫는다', async (_, first, round) => {
+    const after = [...round, ...round, ...round];
+    const answers = after.length;
+    const run = await setup([first], undefined, { after });
+    for (let i = 1; i < answers; i++) await answer(run);
+    expect(run.tab.closed).toBe(false);
+    expect(run.sent.every((m) => m.type === 'login.request')).toBe(true);
+
+    await answer(run);
     expect(last(run.sent)).toMatchObject({ status: 'rejected' });
-    expect(requests(run.sent)).toHaveLength(screens);
+    expect(requests(run.sent)).toHaveLength(answers);
     expect(run.tab.closed).toBe(true);
+  });
+
+  const retries = (sent: ExtensionMessage[]) => requests(sent).map((r) => r.bundle.retriesLeft);
+
+  it('다시 묻는 아이디·비밀번호 화면에만 남은 횟수를 달고 화면마다 새 임시 키를 쓴다', async () => {
+    const after = [PASSWORD, ID, PASSWORD, ID, PASSWORD, CODE, CODE, DONE_VIEW];
+    const run = await setup([ID], undefined, { after });
+    for (let i = 0; i < 8; i++) await answer(run);
+    expect(retries(run.sent)).toEqual([undefined, undefined, 2, 2, 1, 1, undefined, undefined]);
+    expect(new Set(requests(run.sent).map((r) => r.bundle.ephemeralKey)).size).toBe(8);
+    expect(last(run.sent)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('다시 낼 때는 앞에 낸 칸을 잊고, 처음 아이디를 물은 화면은 기억한다', async () => {
+    // 되돌아온 뒤의 비밀번호 화면은 거절이 아니고, 다른 아이디 칸은 뉴스레터처럼 본다.
+    const after = [PASSWORD, ID, PASSWORD, { ...ID, screen: 'newsletter' }];
+    const run = await setup([ID], undefined, { after });
+    for (let i = 0; i < 4; i++) await answer(run);
+    expect(requests(run.sent)).toHaveLength(4);
+    expect(last(run.sent)).toMatchObject({ status: 'submitted' });
+  });
+
+  it('등록 도메인이 바뀌어도 횟수는 요청 하나에 하나이고, 거절하지 않은 도메인에는 달지 않는다', async () => {
+    const other = screen('DOC-3', ['password'], 'https://id.example.net');
+    const run = await setup([VIEW], undefined, { after: [{ ...VIEW, documentId: 'DOC-2' }, other, other, other] });
+    for (let i = 0; i < 4; i++) await answer(run);
+    expect(retries(run.sent)).toEqual([undefined, 2, undefined, 1]);
+    expect(last(run.sent)).toMatchObject({ status: 'rejected' });
   });
 
   it('인증번호를 다시 물으면 거절이 아니라 다시 입력받는다', async () => {

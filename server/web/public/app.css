@@ -51,6 +51,7 @@ input, button {
 }
 input { border: 1px solid var(--line); background: var(--field); color: var(--text); }
 input[type='checkbox'] { width: auto; min-height: 0; margin: 0 8px 0 0; }
+label.check { display: flex; align-items: center; min-height: 48px; margin-bottom: 0; color: var(--text); font-size: 16px; }
 button {
   margin-top: 16px;
   border: 1px solid var(--accent);
