@@ -32,9 +32,10 @@ curl -fsS -o /dev/null "http://127.0.0.1:$port/"
 for path in app.js sw.js app.css manifest.webmanifest icon-192.png icon-512.png apple-touch-icon.png; do
   curl -fsS -o /dev/null "http://127.0.0.1:$port/$path"
 done
+[[ $(compose exec -T passknock passknock install-code) == 'Install code: '* ]]
 in_app "db.addAgentToken('smoke', 'smoke', 'smoke', 0)"
 before=$(compose ps -q passknock)
 compose up -d --no-build --force-recreate --wait --wait-timeout 60
 test "$(compose ps -q passknock)" != "$before"
 in_app "if (db.agentByTokenHash('smoke') !== 'smoke') process.exit(1)"
-echo "image-smoke: healthy, non-root, DB kept after recreate"
+echo "image-smoke: healthy, non-root, DB kept after recreate, passknock install-code"

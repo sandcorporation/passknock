@@ -56,7 +56,7 @@ test('마지막 휴대폰은 한 번 확인하고 폐기하며 새 설치 코드
     env: { PASSKNOCK_DB: databasePath },
   });
   await phone.getByRole('button', { name: '로그인' }).click();
-  await phone.getByLabel('설치 코드').fill(/설치 코드: (\S+)/.exec(stdout)![1]!);
+  await phone.getByLabel('설치 코드').fill(/Install code: (\S+)/.exec(stdout)![1]!);
   await phone.getByRole('button', { name: '등록' }).click();
   // 같은 키라 확장이 고정해 둔 것은 그대로다.
   await expect(phone.getByText('대기 중인 요청이 없습니다')).toBeVisible();

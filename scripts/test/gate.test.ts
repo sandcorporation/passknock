@@ -23,6 +23,7 @@ describe('계획', () => {
     expect(plan(['extension/src/login.ts'])).toEqual({ check: true, e2e: true, image: false });
     expect(plan(['Dockerfile'])).toEqual({ check: true, e2e: false, image: true });
     expect(plan(['extension/package.json']).image).toBe(true);
+    expect(plan(['scripts/ci/sea-smoke.ts'])).toEqual({ check: true, e2e: false, image: false });
     expect(plan(['.github/workflows/pr-check.yml'])).toEqual({ check: true, e2e: true, image: true });
   });
   it('초안은 가벼운 칸만, 손으로 돌리면 전부', () => {

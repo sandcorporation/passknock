@@ -30,6 +30,7 @@ LABEL org.opencontainers.image.source="https://github.com/sandcorporation/passkn
 ENV NODE_ENV=production PASSKNOCK_DB=/data/passknock.db PASSKNOCK_PORT=8080
 WORKDIR /app
 COPY --from=runtime-files /app /app
+COPY --chmod=755 server/bin/passknock /usr/local/bin/passknock
 COPY --from=runtime-files --chown=node:node /data /data
 USER node
 VOLUME /data

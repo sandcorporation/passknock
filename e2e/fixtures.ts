@@ -132,7 +132,7 @@ async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: stri
   const phone = await newPhone();
 
   // 첫 휴대폰은 화면에서 로그인하고 서버가 낸 설치 코드로 등록한다.
-  const installCode = /설치 코드: (\S+)/.exec(server.logs.join('\n'))![1]!;
+  const installCode = /Install code: (\S+)/.exec(server.logs.join('\n'))![1]!;
   await registerPhone(phone, server.url, installCode);
   const settings = await context.newPage();
   await openSettings(extension, settings);

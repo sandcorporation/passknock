@@ -63,7 +63,7 @@ cp .env.example .env
 
 ```bash
 docker compose up -d --wait
-docker compose logs passknock | grep '설치 코드' | tail -n 1
+docker compose logs passknock | grep 'Install code' | tail -n 1
 ```
 
 리버스 프록시는 공개 주소 전체를 `PASSKNOCK_HOST_PORT` 로 보낸다. 웹소켓 업그레이드(`/extension`)를 넘기고, 응답을 60초 넘게 기다려야 한다.
@@ -148,7 +148,7 @@ claude mcp add --transport http passknock https://passknock.example.com/mcp --he
 1. 서버에서 새 설치 코드를 낸다.
 
    ```bash
-   docker compose exec passknock node server/src/new-install-code.ts
+   docker compose exec passknock passknock install-code
    ```
 
 2. 새 휴대폰에서 「로그인」하고 그 코드로 등록한다.

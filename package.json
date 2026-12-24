@@ -10,7 +10,7 @@
   "scripts": {
     "build": "node scripts/build.ts",
     "start": "node server/src/main.ts",
-    "install-code": "node server/src/new-install-code.ts",
+    "install-code": "node server/src/main.ts install-code",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",

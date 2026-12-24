@@ -286,7 +286,7 @@ describe('설치 코드로 휴대폰 등록', () => {
     const { stdout } = await promisify(execFile)(process.execPath, [NEW_CODE_COMMAND], {
       env: { PASSKNOCK_DB: join(directory, 'passknock.db') },
     });
-    const code = /설치 코드: (\S+)/.exec(stdout)![1]!;
+    const code = /Install code: (\S+)/.exec(stdout)![1]!;
     await expect((await loggedIn()).register(code, await generateSigningKey())).resolves.toBe(204);
   });
 
