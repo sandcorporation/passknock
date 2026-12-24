@@ -30,7 +30,7 @@ export interface ReviewDeps {
   audience: string;
   self: { deviceId: string; publicKey: string; privateKey: CryptoKey };
   call: DeviceCall;
-  /** 사용자가 고른 짝짓기. 여기의 확약만 믿는다. */
+  /** 사용자가 고른 페어링. 여기의 확약만 믿는다. */
   pairing: PairingState;
   after(ms: number, run: () => void): () => void;
   signal?: AbortSignal;

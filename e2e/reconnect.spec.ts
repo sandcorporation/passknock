@@ -75,7 +75,7 @@ test('답을 보내다 끊기면 다시 보내지 않고, 이어지면 같은 �
   expect(sent).toBe(1);
 });
 
-test('짝짓기 조회가 끊겼다 화면이 다시 보이면 새 기기가 새로고침 없이 보인다', async ({ stack }) => {
+test('페어링 조회가 끊겼다 화면이 다시 보이면 새 기기가 새로고침 없이 보인다', async ({ stack }) => {
   const { context, extension, phone, server } = stack;
   const { held } = await holdPoll(phone, (url) => url.pathname === '/api/pairing' && url.searchParams.has('after'));
   await phone.goto(server.url);
@@ -89,7 +89,7 @@ test('짝짓기 조회가 끊겼다 화면이 다시 보이면 새 기기가 새
 
   await expect(phone.getByRole('button', { name: '번호 확인' })).toBeVisible();
   await expect(phone.getByText(UNREACHABLE)).toBeHidden();
-  // 승인하지 않아 앞의 짝짓기가 그대로 남는다.
+  // 승인하지 않아 앞의 페어링이 그대로 남는다.
   await phone.getByRole('button', { name: '거절' }).click();
   await expect(settings.getByText('휴대폰에서 거절했습니다')).toBeVisible();
   await settings.close();

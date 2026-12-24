@@ -38,7 +38,7 @@ const logins = createLogins({
   send: (message) => connection?.send(message),
   deviceKey: () => deviceKey,
   pinnedPublicKey: phonePublicKey,
-  // 짝짓기의 서버 주소와 같은 개발 설정 하나다. 켠 적이 없으면 꺼져 있다.
+  // 페어링의 서버 주소와 같은 개발 설정 하나다. 켠 적이 없으면 꺼져 있다.
   allowLocalhost: async () => (await chrome.storage.local.get('developer')).developer === true,
   now: () => Date.now(),
   after,
@@ -63,7 +63,7 @@ async function reconnect(): Promise<void> {
           holding: logins.holding,
           ready: logins.resend,
           login: onLogin,
-          // 서비스 워커가 다시 켜져도 붙지 않게 저장한다. 다시 짝지을 때 지운다.
+          // 서비스 워커가 다시 켜져도 붙지 않게 저장한다. 다시 페어링할 때 지운다.
           rejected: () => void chrome.storage.local.set({ rejected: true }),
         })
       : undefined;
@@ -71,7 +71,7 @@ async function reconnect(): Promise<void> {
 
 chrome.storage.onChanged.addListener((changes, area) => {
   if (area !== 'local') return;
-  // 짝짓기를 마치면 `pairedAt` 이 바뀌고 거절 표시가 지워진다.
+  // 페어링을 마치면 `pairedAt` 이 바뀌고 거절 표시가 지워진다.
   if (changes.pairedAt || (changes.rejected && !changes.rejected.newValue)) void reconnect();
 });
 chrome.action.onClicked.addListener(() => void chrome.runtime.openOptionsPage());

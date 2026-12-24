@@ -63,7 +63,7 @@ test('마지막 휴대폰은 한 번 확인하고 폐기하며 새 설치 코드
   await expect(phone.getByRole('button', { name: '기기' })).toBeVisible();
 });
 
-test('폐기한 확장은 다시 붙기를 멈추고, 다시 짝지으면 붙는다', async ({ stack }) => {
+test('폐기한 확장은 다시 붙기를 멈추고, 다시 페어링하면 붙는다', async ({ stack }) => {
   const { context, extension, phone, server, keys } = stack;
   const settings = await context.newPage();
   await openSettings(extension, settings);
@@ -86,9 +86,9 @@ test('폐기한 확장은 다시 붙기를 멈추고, 다시 짝지으면 붙는
 
   const from = server.logs.length;
   await phone.getByRole('button', { name: '대기' }).click();
-  await settings.getByRole('button', { name: '다시 짝짓기' }).click();
+  await settings.getByRole('button', { name: '다시 페어링' }).click();
   await matchAndApprove(settings, phone);
   await server.logged(`extension connected ${await deviceIdOf(keys.extension.publicKey)}`, from);
-  await expect(settings.getByText(`짝지음: ${server.url}`)).toBeVisible();
+  await expect(settings.getByText(`페어링됨: ${server.url}`)).toBeVisible();
   await settings.close();
 });

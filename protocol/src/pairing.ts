@@ -1,4 +1,4 @@
-// 짝짓기: 서로 확약값을 먼저 주고받은 뒤에야 키와 난수를 열고, 그 넷에서 확인 번호를 낸다.
+// 페어링: 서로 확약값을 먼저 주고받은 뒤에야 키와 난수를 열고, 그 넷에서 확인 번호를 낸다.
 // 서버는 중계만 한다. 확약을 받기 전에는 아무것도 열지 않으므로, 키를 바꿔치기한 서버는 확인 번호를 맞춰 볼 수 없다.
 import * as z from 'zod';
 import { canonical, toBase64Url } from './encoding.ts';
@@ -6,7 +6,7 @@ import { deviceIdOf, sha256 } from './keys.ts';
 import { PROTOCOL_VERSION } from './version.ts';
 import { DeviceKind, Voucher } from './voucher.ts';
 
-/** 짝짓기를 시작하고 끝낼 때까지의 한도. 서버와 양쪽 기기가 각자 잰다. */
+/** 페어링을 시작하고 끝낼 때까지의 한도. 서버와 양쪽 기기가 각자 잰다. */
 export const PAIRING_TTL_MS = 5 * 60_000;
 
 const v = z.literal(PROTOCOL_VERSION);
@@ -61,7 +61,7 @@ export function approverCommitment({ publicKey, nonce }: Opening): Promise<strin
   return sha256(canonical('passknock/v1/pair-commit-approver', publicKey, nonce));
 }
 
-/** 두 화면에 보일 여섯 자리. 서버가 고를 수 있는 값(짝짓기 id 등)은 넣지 않는다. */
+/** 두 화면에 보일 여섯 자리. 서버가 고를 수 있는 값(페어링 id 등)은 넣지 않는다. */
 export async function confirmationCode(audience: string, joiner: JoinerOpening, approver: Opening): Promise<string> {
   const bytes = canonical(
     'passknock/v1/pair-code',

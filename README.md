@@ -91,7 +91,7 @@ iPhone·iPad 는 먼저 공개 주소를 홈 화면에 추가하고 그 앱에�
 
 1. [passknock-extension.zip](https://github.com/sandcorporation/passknock/releases/latest/download/passknock-extension.zip) 을 받아 계속 둘 폴더에 푼다.
 2. `chrome://extensions` 에서 「개발자 모드」를 켜고 「압축해제된 확장 프로그램을 로드합니다」로 그 폴더를 고른다. AI 가 쓰는 것과 같은 크롬 프로필이어야 로그인이 이어진다.
-3. 확장 아이콘을 눌러 설정을 열고, 서버 주소를 넣고 「짝짓기」한다. 서버가 `localhost` 일 때만 「개발 설정」을 켠다.
+3. 확장 아이콘을 눌러 설정을 열고, 서버 주소를 넣고 「페어링」한다. 서버가 `localhost` 일 때만 「개발 설정」을 켠다.
 4. 휴대폰 웹에서 「번호 확인」을 누른다. 두 화면의 번호가 같으면 PC 에서 「같음」, 휴대폰에서 「승인」.
 
 ## 5. 에이전트
@@ -148,7 +148,7 @@ claude mcp add --transport http passknock https://passknock.example.com/mcp --he
 
 2. 새 휴대폰에서 「로그인」하고 그 코드로 등록한다.
 3. 「기기」에서 잃은 휴대폰을 폐기한다.
-4. PC 의 확장 설정에서 「다시 짝짓기」한다.
+4. PC 의 확장 설정에서 「다시 페어링」한다.
 
 ## 업데이트와 백업
 

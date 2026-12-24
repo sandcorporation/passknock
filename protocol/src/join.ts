@@ -1,4 +1,4 @@
-// 새로 들어오는 기기(확장, 추가 휴대폰)의 짝짓기 순서.
+// 새로 들어오는 기기(확장, 추가 휴대폰)의 페어링 순서.
 import {
   approverCommitment,
   confirmationCode,
@@ -35,7 +35,7 @@ export interface JoinDeps {
   after(ms: number, run: () => void): () => void;
   /** 사용자가 그만두거나 화면을 닫을 때 */
   signal?: AbortSignal;
-  /** 서버가 짝짓기를 열었다. 화면을 잃으면 이 id 로 취소한다. */
+  /** 서버가 페어링을 열었다. 화면을 잃으면 이 id 로 취소한다. */
   onStarted?(pairingId: string): void | Promise<void>;
   /** 확인 번호를 보이고, 사용자가 같다고 하면 참 */
   confirm(code: string): Promise<boolean>;
@@ -50,7 +50,7 @@ class Stopped extends Error {
   }
 }
 
-/** 화면을 닫거나 새로 시작할 때 앞 짝짓기를 거둔다. */
+/** 화면을 닫거나 새로 시작할 때 앞 페어링을 거둔다. */
 export async function cancelPairing(audience: string, pairingId: string, send: typeof fetch = fetch): Promise<void> {
   await send(`${audience}/pair/${encodeURIComponent(pairingId)}/cancel`, {
     method: 'POST',
