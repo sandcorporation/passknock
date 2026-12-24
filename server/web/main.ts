@@ -16,7 +16,8 @@ import { tabBar } from './manage.ts';
 import { watchPairings } from './pairing.ts';
 import { browserDeps, createPoll, type Poll } from './poll.ts';
 import { resync } from './push.ts';
-import { createRemember, type Offer, type Remember } from './remember.ts';
+import { watchRegistration } from './registration.ts';
+import { createRemember, removeSaved, wipeSaved, type Offer, type Remember } from './remember.ts';
 import { OPEN_REQUEST } from './sw-message.ts';
 import { browserPasskeys, savedStore } from './vault.ts';
 
@@ -186,12 +187,15 @@ let stop = (): void => {};
 
 async function run(): Promise<void> {
   const key = await loadOrCreateDeviceKey();
-  const call = deviceCall(location.origin, key);
+  /** 마지막 요청의 저장·승인 판단. 저장값을 지우는 쪽이 여기에 든 것을 먼저 버린다. */
+  let memory: Remember | undefined;
+  const call = watchRegistration(deviceCall(location.origin, key), () => wipeSaved(savedStore, memory));
   const poll = createPoll(call, browserDeps((is) => (offline.hidden = !is)));
   let watching: AbortController | undefined;
   const refused = new Set<string>();
   const nav = document.querySelector('nav')!;
-  const tabs = tabBar(nav, [root, notice], document.querySelector<HTMLElement>('#screen')!, key);
+  const screens = document.querySelector<HTMLElement>('#screen')!;
+  const tabs = tabBar(nav, [root, notice], screens, key, (origin) => removeSaved(savedStore, memory, origin));
   let failed: string | undefined;
   let resynced = false;
   let stopped = false;
@@ -241,9 +245,10 @@ async function run(): Promise<void> {
       known: knownHosts.includes(new URL(next.bundle.origin).host),
       moved: moved.includes(next.bundle.requestId),
     };
-    const memory = createRemember({ store: savedStore, passkeys: browserPasskeys, deviceId: key.deviceId });
+    const current = createRemember({ store: savedStore, passkeys: browserPasskeys, deviceId: key.deviceId });
+    memory = current;
     // 요청이 어떻게 끝나든 푼 값과 키를 버린다.
-    const followed = await follow(key, call, poll, screen, refused, memory).finally(() => void memory.end());
+    const followed = await follow(key, call, poll, screen, refused, current).finally(() => void current.end());
     failed = followed ? undefined : next.bundle.requestId;
   }
 }

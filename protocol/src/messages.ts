@@ -10,6 +10,10 @@ const v = z.literal(PROTOCOL_VERSION);
 export const SOCKET_REJECTED = 4001;
 
 /** 서버 → 확장 */
+/** 휴대폰 API 의 401 본문. 모르는 기기(폐기 포함)일 때만 싣는다. 휴대폰은 이것을 받아야 저장값을 지운다. */
+export const UnknownDevice = z.object({ v, error: z.literal('unknown_device') });
+export type UnknownDevice = z.infer<typeof UnknownDevice>;
+
 export const ServerMessage = z.discriminatedUnion('type', [
   z.object({ v, type: z.literal('challenge'), nonce: z.string() }),
   z.object({ v, type: z.literal('ready') }),

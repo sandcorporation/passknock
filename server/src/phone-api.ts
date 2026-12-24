@@ -6,7 +6,7 @@ import {
   type PendingRequests,
   type RequestUpdate,
 } from '@passknock/protocol';
-import { authenticateApiCall, type DeviceAuth } from './auth.ts';
+import { authenticateApiCall, unknownDevice, type DeviceAuth } from './auth.ts';
 import { parseJson, readBody, send } from './http.ts';
 import type { ManageApi } from './manage-api.ts';
 import type { pairingApi } from './pairing-api.ts';
@@ -39,7 +39,8 @@ export function phoneApi(
     if (body === undefined) return send(res, 413);
     const call = { method: req.method ?? '', path: url.pathname + url.search, headers: req.headers, body };
     const phone = await authenticateApiCall(auth, call, 'phone');
-    if (!phone) return send(res, 401);
+    const refuse = () => send(res, 401, unknownDevice(auth.db, req.headers));
+    if (!phone) return refuse();
     if (url.pathname === '/api/pairing' || url.pathname.startsWith('/api/pairing/')) {
       return pairing.approver(phone, req, res, url, body);
     }
@@ -53,7 +54,7 @@ export function phoneApi(
       const [, requestId = ''] = watched;
       const screen = url.searchParams.get('screen') ?? '';
       if (url.searchParams.has('wait')) await requests.waitUpdate(requestId, screen, LONG_POLL_MS, revoked);
-      if (revoked()) return send(res, 401);
+      if (revoked()) return refuse();
       const update = requests.update(requestId, screen);
       if (!update) return send(res, 404);
       const { status, next } = update;
@@ -66,7 +67,7 @@ export function phoneApi(
 
     if (req.method === 'GET' && url.pathname === '/api/requests') {
       if (url.searchParams.has('wait')) await requests.waitPending(LONG_POLL_MS, revoked);
-      if (revoked()) return send(res, 401);
+      if (revoked()) return refuse();
       const pending = requests.pending();
       const moved = requests.moved();
       const knownHosts = [

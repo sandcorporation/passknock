@@ -1,7 +1,8 @@
 // 휴대폰의 저장·승인 판단. 저장소와 패스키는 메모리의 가짜를 넣고 암호화는 진짜로 한다.
 import { describe, expect, it } from 'vitest';
 import type { FieldKind, RequestBundle } from '@passknock/protocol';
-import { createRemember } from '../web/remember.ts';
+import { watchRegistration } from '../web/registration.ts';
+import { createRemember, removeSaved, wipeSaved } from '../web/remember.ts';
 import type { Passkey, Passkeys, SavedRow, SavedStore } from '../web/vault.ts';
 
 const A = 'https://login.example.com';
@@ -67,7 +68,10 @@ function phone() {
     remove: (origin) => Promise.resolve(void rows.delete(origin)),
     passkey: () => Promise.resolve(state.passkey),
     setPasskey: (passkey) => Promise.resolve(void (state.passkey = passkey)),
-    clear: () => Promise.resolve(void rows.clear()),
+    clear() {
+      state.passkey = undefined;
+      return Promise.resolve(void rows.clear());
+    },
   };
   const request = () => createRemember({ store, passkeys, deviceId: 'device' });
 
@@ -346,5 +350,173 @@ describe('거절 뒤', () => {
     const my = phone();
 
     await expect(my.request().offer(asks(A, 'password'))).resolves.toEqual({ saved: false, hide: true });
+  });
+});
+
+/** 부른 쪽이 풀 때까지 붙드는 것 */
+function gate() {
+  let open = () => {};
+  const closed = new Promise<void>((resolve) => (open = resolve));
+  return { closed, open };
+}
+
+describe('등록이 풀려 지우기', () => {
+  it('저장값과 패스키 정보를 지우고, 진행 중인 요청은 그 뒤에 저장하지 않는다', async () => {
+    const my = phone();
+    await my.login();
+    const memory = my.request();
+    await memory.offer(screen('https://other.example.com'));
+    await memory.hold();
+    memory.sent(screen('https://other.example.com'), CREDENTIALS, true);
+
+    await wipeSaved(my.store, memory);
+    await memory.end('submitted');
+
+    expect([...my.rows]).toEqual([]);
+    expect(my.state.passkey).toBeUndefined();
+  });
+
+  it('지문 창이 떠 있는 사이에 지우면 늦게 만든 패스키를 적지 않는다', async () => {
+    const my = phone();
+    const fingerprint = gate();
+    my.options.wait = fingerprint.closed;
+    const memory = my.request();
+    await memory.offer(screen());
+    const held = memory.hold();
+
+    await wipeSaved(my.store, memory);
+    fingerprint.open();
+    await held;
+
+    expect(my.state.passkey).toBeUndefined();
+  });
+
+  it('지운 뒤에 로그인을 눌러도 지문을 묻지 않고 저장하지 않는다', async () => {
+    const my = phone();
+    const memory = my.request();
+    await memory.offer(screen());
+
+    await wipeSaved(my.store, memory);
+    await memory.hold();
+    memory.sent(screen(), CREDENTIALS, true);
+    await memory.end('submitted');
+
+    expect(my.prompts).toEqual([]);
+    expect([...my.rows]).toEqual([]);
+  });
+
+  it('저장하고 있는 중이면 다 쓴 뒤에 지운다', async () => {
+    const my = phone();
+    const writing = gate();
+    const put = my.store.put.bind(my.store);
+    let started = () => {};
+    const underway = new Promise<void>((resolve) => (started = resolve));
+    my.store.put = async (row) => {
+      started();
+      await writing.closed;
+      await put(row);
+    };
+    const memory = my.request();
+    await memory.offer(screen());
+    await memory.hold();
+    memory.sent(screen(), CREDENTIALS, true);
+    const ended = memory.end('submitted');
+    await underway;
+
+    const wiped = wipeSaved(my.store, memory);
+    writing.open();
+    await Promise.all([ended, wiped]);
+
+    expect([...my.rows]).toEqual([]);
+  });
+
+  it.each([
+    ['모르는 기기', 401, { v: 1, error: 'unknown_device' }, 1],
+    ['까닭 없는 401', 401, undefined, 0],
+    ['다른 상태', 404, { v: 1, error: 'unknown_device' }, 0],
+  ])('%s 답에서 지우는 횟수', async (_, status, body, times) => {
+    let wiped = 0;
+    const answer = () => Promise.resolve(new Response(body && JSON.stringify(body), { status }));
+    const call = watchRegistration(answer, () => Promise.resolve(void wiped++));
+
+    const response = await call('GET', '/api/requests');
+
+    expect(wiped).toBe(times);
+    expect(response.status).toBe(status);
+    // 본문은 부른 쪽이 다시 읽을 수 있다.
+    expect(await response.text()).toBe(body ? JSON.stringify(body) : '');
+  });
+});
+
+describe('설정에서 지우기', () => {
+  const B = 'https://other.example.com';
+
+  async function twoSites() {
+    const my = phone();
+    await my.login();
+    await my.login(screen(B));
+    return my;
+  }
+
+  it('하나를 지우면 그 사이트만 없어진다', async () => {
+    const my = await twoSites();
+
+    await removeSaved(my.store, undefined, A);
+
+    expect([...my.rows.keys()]).toEqual([B]);
+    expect(my.state.passkey).toBeDefined();
+  });
+
+  it('모두 지우면 저장값과 패스키 정보가 없어진다', async () => {
+    const my = await twoSites();
+
+    await removeSaved(my.store, undefined);
+
+    expect([...my.rows]).toEqual([]);
+    expect(my.state.passkey).toBeUndefined();
+  });
+
+  it.each([
+    ['그 사이트를 지우면', A],
+    ['모두 지우면', undefined],
+  ])('낸 뒤에 %s 그 요청이 끝나도 되살아나지 않는다', async (_, origin) => {
+    const my = phone();
+    const memory = my.request();
+    await memory.offer(screen());
+    await memory.hold();
+    memory.sent(screen(), CREDENTIALS, true);
+
+    await removeSaved(my.store, memory, origin);
+    await memory.end('submitted');
+
+    expect([...my.rows]).toEqual([]);
+  });
+
+  it('저장값을 묻는 화면에서 지우면 지문을 묻지 않는다', async () => {
+    const my = await twoSites();
+    const memory = my.request();
+    await memory.offer(screen());
+    my.prompts.length = 0;
+
+    await removeSaved(my.store, memory, A);
+
+    await expect(memory.approve()).resolves.toBeUndefined();
+    expect(my.prompts).toEqual([]);
+  });
+
+  it('모두 지운 뒤 같은 요청에서 다시 저장하면 패스키를 새로 만든다', async () => {
+    const my = await twoSites();
+    const memory = my.request();
+    await memory.offer(screen());
+    my.prompts.length = 0;
+
+    await removeSaved(my.store, memory);
+    await memory.hold();
+    memory.sent(screen(), CREDENTIALS, true);
+    await memory.end('submitted');
+
+    expect(my.prompts).toEqual(['create']);
+    expect([...my.rows.keys()]).toEqual([A]);
+    expect(my.state.passkey).toBeDefined();
   });
 });

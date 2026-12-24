@@ -17,6 +17,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authenticateAgent, authenticateApiCall, authenticateSocket, createAgentToken } from '../src/auth.ts';
 import { HISTORY_LIMIT } from '../src/db.ts';
+import { LONG_POLL_MS } from '../src/phone-api.ts';
 import { REQUEST_TTL_MS } from '../src/requests.ts';
 import { device, PUBLIC_URL, screenPath, startApp, type TestDevice } from './harness.ts';
 
@@ -109,6 +110,42 @@ describe('휴대폰 API', () => {
     expect((await call(extension, 'GET', '/api/requests')).status).toBe(401);
     const stolen = { ...(await device()), deviceId: phone.deviceId };
     expect((await call(stolen, 'GET', '/api/requests')).status).toBe(401);
+  });
+
+  const UNKNOWN = JSON.stringify({ v: 1, error: 'unknown_device' });
+
+  it('모르는 기기의 401 에만 unknown_device 를 싣는다', async () => {
+    const stranger = await device();
+    for (const path of ['/api/requests', '/api/pairing', '/api/vouchers']) {
+      const refused = await call(stranger, 'GET', path);
+      expect([refused.status, await refused.text()], path).toEqual([401, UNKNOWN]);
+    }
+  });
+
+  it('아는 기기의 401 에는 까닭이 없다: 시계 어긋남, 틀린 서명, 확장', async () => {
+    const first = await call(phone, 'GET', '/api/requests');
+    const forged = await call({ ...(await device()), deviceId: phone.deviceId }, 'GET', '/api/requests');
+    const wrongKind = await call(extension, 'GET', '/api/requests');
+    time.advance(61_000);
+    for (const refused of [forged, wrongKind, await first.replay()]) {
+      expect([refused.status, await refused.text()]).toEqual([401, '']);
+    }
+    // 시계가 어긋나도 폐기한 휴대폰은 모르는 기기다.
+    db.deleteDevice(phone.deviceId);
+    expect(await (await first.replay()).text()).toBe(UNKNOWN);
+  });
+
+  it.each(['대기', '화면'])('%s 긴 조회 중에 폐기하면 그 401 에 unknown_device 를 싣는다', async (waiting) => {
+    const { request } = waiting === '화면' ? await signedLogin() : { request: undefined };
+    const path = request ? `${screenPath(request.bundle, '').replace('/?', '?')}&wait=1` : '/api/requests?wait=1';
+    // 대기 목록이 비어 있어야 대기 조회가 붙들린다.
+    const held = call(phone, 'GET', path);
+    await time.scheduled(LONG_POLL_MS);
+
+    expect((await call(phone, 'DELETE', `/api/devices/${phone.deviceId}`)).status).toBe(204);
+
+    const refused = await held;
+    expect([refused.status, await refused.text()]).toEqual([401, UNKNOWN]);
   });
 
   it('같은 호출을 다시 보내거나 묵은 호출은 거절한다', async () => {

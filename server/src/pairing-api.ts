@@ -11,7 +11,7 @@ import {
   verifyVoucher,
   type Voucher,
 } from '@passknock/protocol';
-import { authenticateApiCall, type DeviceAuth } from './auth.ts';
+import { authenticateApiCall, unknownDevice, type DeviceAuth } from './auth.ts';
 import type { Device } from './db.ts';
 import { parseJson, readBody, send } from './http.ts';
 import type { PairingResult, Pairings } from './pairing.ts';
@@ -100,7 +100,7 @@ export function pairingApi(auth: DeviceAuth, pairings: Pairings) {
       if (req.method === 'GET' && !pairingId) {
         await changed(url);
         // 기다리는 사이에 폐기한 휴대폰에는 주지 않는다.
-        if (!db.device(phone.id)) return send(res, 401);
+        if (!db.device(phone.id)) return send(res, 401, unknownDevice(db, req.headers));
         return send(res, 200, { v: PROTOCOL_VERSION, revision: pairings.revision, pairing: pairings.current() });
       }
       if (req.method !== 'POST' || !pairingId) return send(res, 404);
@@ -121,7 +121,8 @@ export function pairingApi(auth: DeviceAuth, pairings: Pairings) {
       if (action === 'approve') {
         const approval = PairingApproval.safeParse(json);
         if (!approval.success) return send(res, 400);
-        return send(res, await approve(phone, pairingId, approval.data));
+        const status = await approve(phone, pairingId, approval.data);
+        return send(res, status, status === 401 ? unknownDevice(db, req.headers) : undefined);
       }
       send(res, 404);
     },
@@ -130,7 +131,7 @@ export function pairingApi(auth: DeviceAuth, pairings: Pairings) {
     async vouchers(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
       const call = { method: req.method ?? '', path: url.pathname + url.search, headers: req.headers, body: '' };
       const device = await authenticateApiCall(auth, call);
-      if (!device) return send(res, 401);
+      if (!device) return send(res, 401, unknownDevice(db, req.headers));
       if (req.method !== 'GET') return send(res, 404);
       send(res, 200, { v: PROTOCOL_VERSION, vouchers: db.vouchersFor(device.id) });
     },

@@ -1,6 +1,16 @@
 // 요청 하나 동안의 저장·승인 판단. 바탕 키와 푼 값은 여기(메모리)에만 있고 요청이 끝나면 버린다.
 import type { Bytes, FieldKind, FieldValues, LoginStatus, RequestBundle } from '@passknock/protocol';
-import { openAccount, sealAccount, unlock, type Account, type SavedRow, type Site, type Vault } from './vault.ts';
+import {
+  openAccount,
+  sealAccount,
+  unlock,
+  type Account,
+  type Passkey,
+  type SavedRow,
+  type SavedStore,
+  type Site,
+  type Vault,
+} from './vault.ts';
 
 /** 화면 하나에 보일 것 */
 export interface Offer {
@@ -41,6 +51,8 @@ export function createRemember(vault: Vault) {
   let sentPassword = false;
   let checked = true;
   let over = false;
+  /** 쓰고 있는 저장. 지우는 쪽이 기다린다. */
+  let saving = Promise.resolve();
   let screen: { site: Site; kinds: FieldKind[]; passkey?: { id: Bytes }; row?: SavedRow } | undefined;
 
   const usernameAt = (site: Site): string | undefined =>
@@ -49,7 +61,12 @@ export function createRemember(vault: Vault) {
   /** 지문은 요청에 한 번만 묻는다. 늦게 온 결과는 들지 않는다. */
   async function hold(): Promise<CryptoKey | undefined> {
     if (key) return key;
-    const held = await unlock(vault, screen?.passkey);
+    // 끝난 요청은 지문을 묻지 않고, 늦게 만든 패스키도 적지 않는다.
+    if (over) return undefined;
+    const setPasskey = async (passkey: Passkey) => {
+      if (!over) await store.setPasskey(passkey);
+    };
+    const held = await unlock({ ...vault, store: { ...store, setPasskey } }, screen?.passkey);
     if (over) return undefined;
     key = held;
     return key;
@@ -70,6 +87,8 @@ export function createRemember(vault: Vault) {
     if (passkey && 'unsupported' in passkey) return NOTHING;
     const usable = passkey !== undefined && !refused && !kinds.includes('code');
     const row = usable ? await store.row(bundle.origin) : undefined;
+    // 읽는 사이에 끝났으면 화면을 들지 않는다.
+    if (over) return NOTHING;
     screen = { site, kinds, ...(passkey && { passkey }), ...(row?.formOrigin === bundle.formOrigin && { row }) };
 
     const asksPassword = kinds.includes('password');
@@ -100,6 +119,7 @@ export function createRemember(vault: Vault) {
 
   /** 이 화면의 값을 낸다. `keep` 은 직접 친 화면의 저장 칸 상태다. */
   function sent(bundle: RequestBundle, values: FieldValues, keep?: boolean): void {
+    if (over) return;
     const site = siteOf(bundle);
     if (keep !== undefined) checked = keep;
     if (values.username !== undefined) username = { value: values.username, site };
@@ -108,23 +128,60 @@ export function createRemember(vault: Vault) {
     password = keep ? { value: values.password, site } : undefined;
   }
 
-  /** 요청이 끝났거나 화면을 알 수 없게 됐다. `submitted` 면 저장하고, 어느 쪽이든 모두 버린다. */
-  async function end(status?: LoginStatus): Promise<void> {
-    if (over) return;
-    over = true;
-    const held = key;
-    const last = password;
-    const name = last && usernameAt(last.site);
-    key = approved = unlocked = username = password = screen = undefined;
-    if (status !== 'submitted' || !held || !last || name === undefined) return;
+  async function save(held: CryptoKey, site: Site, account: Account): Promise<void> {
     try {
-      await store.put(await sealAccount(held, last.site, { username: name, password: last.value }));
+      await store.put(await sealAccount(held, site, account));
     } catch {
       // 저장하지 못해도 로그인은 됐다.
     }
   }
 
-  return { offer, approve, hold: async () => void (await hold()), sent, end };
+  /**
+   * 요청이 끝났거나 화면을 알 수 없게 됐다. `submitted` 면 저장하고, 어느 쪽이든 모두 버린다.
+   * 다시 불러도 앞서 시작한 저장이 끝난 뒤에 풀린다.
+   */
+  function end(status?: LoginStatus): Promise<void> {
+    if (over) return saving;
+    over = true;
+    const held = key;
+    const last = password;
+    const name = last && usernameAt(last.site);
+    key = approved = unlocked = username = password = screen = undefined;
+    if (status === 'submitted' && held && last && name !== undefined) {
+      saving = save(held, last.site, { username: name, password: last.value });
+    }
+    return saving;
+  }
+
+  /**
+   * 사용자가 저장값을 지운다. 요청은 이어지고, `origin`(없으면 모두)의 값을 버려 지운 것이 되살아나지 않게 한다.
+   * 쓰고 있던 저장이 끝난 뒤에 풀린다.
+   */
+  function forget(origin?: string): Promise<void> {
+    const gone = (site?: Site) => site !== undefined && (origin === undefined || site.origin === origin);
+    if (gone(password?.site)) password = undefined;
+    if (gone(unlocked)) approved = unlocked = undefined;
+    if (screen && gone(screen.site)) delete screen.row;
+    if (origin === undefined) {
+      key = undefined;
+      delete screen?.passkey;
+    }
+    return saving;
+  }
+
+  return { offer, approve, hold: async () => void (await hold()), sent, end, forget };
 }
 
 export type Remember = ReturnType<typeof createRemember>;
+
+/** 등록이 풀렸다. 진행 중인 요청의 값과 키를 먼저 버려, 지운 뒤에 늦게 저장되지 않게 한다. */
+export async function wipeSaved(store: SavedStore, memory: Remember | undefined): Promise<void> {
+  await memory?.end();
+  await store.clear();
+}
+
+/** 설정에서 지운다. `origin` 이 없으면 저장값, 패스키 정보, PRF 판정까지 모두. */
+export async function removeSaved(store: SavedStore, memory: Remember | undefined, origin?: string): Promise<void> {
+  await memory?.forget(origin);
+  await (origin === undefined ? store.clear() : store.remove(origin));
+}

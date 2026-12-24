@@ -17,6 +17,12 @@ export async function request(stack: Stack, url: string) {
   return { id: requested.id, dedicated, closed: dedicated.waitForEvent('close') };
 }
 
+/** 앞의 로그인이 남긴 사이트 세션을 버리고 다시 요청한다. */
+export async function requestAgain(stack: Stack, url: string) {
+  await stack.context.clearCookies();
+  return request(stack, url);
+}
+
 /** 휴대폰에서 처음 보는 주소를 확인한다. */
 export async function confirm(stack: Stack): Promise<Page> {
   await stack.phone.goto(stack.server.url);

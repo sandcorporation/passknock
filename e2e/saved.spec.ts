@@ -1,63 +1,12 @@
 // 휴대폰의 저장값과 지문 승인. 휴대폰 화면에 가상 인증기를 붙여 끝까지 돌린다.
-import type { CDPSession, Page } from '@playwright/test';
-import { expect, test as base, type Stack } from './fixtures.ts';
+import type { Page } from '@playwright/test';
+import { deviceIdOf } from '@passknock/protocol';
+import { Database } from '../server/src/db.ts';
+import { addAuthenticator, expect, test, type Stack } from './fixtures.ts';
 import { MARK, startSite } from './site/server.ts';
-import { confirm, ended, enter, postsTo, request, shortenQuiet } from './steps.ts';
+import { callAs, confirm, ended, enter, postsTo, request, requestAgain, shortenQuiet } from './steps.ts';
 
 const CREDENTIALS = { username: MARK.username, password: MARK.password };
-
-interface Authenticator {
-  /** 지문을 댄 일. 패스키를 만든 것(`create`)과 읽은 것(`get`) */
-  touches: string[];
-  /** 거짓이면 지문 창이 취소된 것처럼 끝난다. */
-  verify(ok: boolean): Promise<void>;
-}
-
-async function addAuthenticator(cdp: CDPSession, hasPrf: boolean): Promise<Authenticator & { remove(): Promise<void> }> {
-  await cdp.send('WebAuthn.enable');
-  const { authenticatorId } = await cdp.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2',
-      ctap2Version: 'ctap2_1',
-      transport: 'internal',
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-      hasPrf,
-    },
-  });
-  const touches: string[] = [];
-  cdp.on('WebAuthn.credentialAdded', () => touches.push('create'));
-  cdp.on('WebAuthn.credentialAsserted', () => touches.push('get'));
-  return {
-    touches,
-    async verify(isUserVerified) {
-      await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified });
-    },
-    async remove() {
-      await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
-      await cdp.detach();
-    },
-  };
-}
-
-/** 휴대폰 화면은 시험끼리 함께 써, 끝나면 인증기와 저장값을 치운다. */
-const test = base.extend<{ hasPrf: boolean; authenticator: Authenticator }>({
-  hasPrf: true,
-  authenticator: async ({ stack, hasPrf }, use) => {
-    const { phone } = stack;
-    const added = await addAuthenticator(await phone.context().newCDPSession(phone), hasPrf);
-    await use(added);
-    await added.remove();
-    await phone.evaluate(
-      () =>
-        new Promise((resolve) => {
-          indexedDB.deleteDatabase('passknock-saved').onsuccess = resolve;
-        }),
-    );
-  },
-});
 
 /** 휴대폰에 저장된 것 그대로. 바이트는 latin1 글로 바꾼다. */
 function storedOn(phone: Page) {
@@ -94,12 +43,6 @@ async function submitted(stack: Stack, id: string): Promise<void> {
   await expect(ended(stack, id)).resolves.toEqual({ id, status: 'submitted' });
   // 저장한 뒤에 끝 상태를 보인다.
   await expect(stack.phone.getByRole('status')).toHaveText('제출');
-}
-
-/** 앞의 로그인이 남긴 사이트 세션을 버리고 다시 요청한다. */
-async function requestAgain(stack: Stack, url: string) {
-  await stack.context.clearCookies();
-  return request(stack, url);
 }
 
 /** 직접 쳐서 로그인하고 저장한다. 처음 보는 호스트다. 문서를 옮기는 사이트의 준비 걸음이라 조용한 시간을 당긴다. */
@@ -445,3 +388,147 @@ for (const [name, call] of [
     phone.removeAllListeners('request');
   });
 }
+
+const openSettingsTab = (phone: Page) => phone.getByRole('button', { name: '설정' }).click();
+
+test('설정에서 저장된 사이트를 하나 지우면 그 사이트만, 모두 지우면 패스키 정보까지 없어진다', async ({ stack, authenticator }) => {
+  const { url, host } = stack.address();
+  await save(stack, url);
+  const { phone } = stack;
+  // 다른 곳으로 보내는 사이트의 저장값을 하나 더 둔다.
+  await phone.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const open = indexedDB.open('passknock-saved');
+        open.onsuccess = () => {
+          const transaction = open.result.transaction('sites', 'readwrite');
+          const sites = transaction.objectStore('sites');
+          const all = sites.getAll();
+          const moved = { origin: 'https://other.example.com:8443', formOrigin: 'https://collect.example.com' };
+          all.onsuccess = () => sites.put({ ...(all.result[0] as object), ...moved });
+          transaction.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  await openSettingsTab(phone);
+  const rows = phone.getByRole('listitem');
+  const other = rows.filter({ hasText: 'other.example.com:8443' });
+  await expect(rows).toHaveCount(2);
+  await expect(other).toContainText('보내는 곳: collect.example.com');
+
+  await other.getByRole('button', { name: '지우기' }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText(host);
+  expect(await savedOrigins(phone)).toEqual([new URL(url).origin]);
+
+  // 마지막 사이트를 지워도 패스키 정보는 남아 「모두 지우기」가 보인다.
+  await rows.getByRole('button', { name: '지우기' }).click();
+  await expect(rows).toHaveText('저장된 사이트 없음');
+  expect((await storedOn(phone)).passkey).toBe('id');
+  const clear = phone.getByRole('button', { name: '모두 지우기' });
+  await clear.click();
+  await expect(clear).toBeHidden();
+  expect(await storedOn(phone)).toMatchObject({ rows: [], passkey: undefined });
+  expect(authenticator.touches).toEqual(['create']);
+});
+
+test.describe('PRF 판정', () => {
+  test.use({ hasPrf: false });
+
+  test('모두 지우면 판정도 없어져 저장 칸이 다시 보인다', async ({ stack, authenticator }) => {
+    const { url } = stack.address();
+    await save(stack, url);
+    const { phone } = stack;
+    await openSettingsTab(phone);
+    await expect(phone.getByRole('listitem')).toHaveText('저장된 사이트 없음');
+    expect((await storedOn(phone)).passkey).toBe('unsupported');
+
+    const clear = phone.getByRole('button', { name: '모두 지우기' });
+    await clear.click();
+    await expect(clear).toBeHidden();
+    await phone.getByRole('button', { name: '대기' }).click();
+    await requestAgain(stack, url);
+
+    await expect(phone.getByLabel('이 휴대폰에 저장')).toBeChecked();
+    expect(authenticator.touches).toEqual(['create']);
+  });
+});
+
+const NOTHING_SAVED = { rows: [], passkey: undefined };
+const phoneId = (stack: Stack) => deviceIdOf(stack.keys.phone.publicKey);
+
+/** 휴대폰이 자기를 폐기한다. 서버가 붙들고 있던 조회가 바로 401 로 풀린다. */
+async function revoke(stack: Stack): Promise<void> {
+  const path = `/api/devices/${await phoneId(stack)}`;
+  expect((await callAs(stack.phone, stack.server.url, 'DELETE', path)).status).toBe(204);
+}
+
+test('대기 화면을 켜 둔 채 등록이 풀리면 저장값과 패스키 정보를 지운다', async ({ freshStack: stack }) => {
+  const { phone } = stack;
+  await addAuthenticator(phone, true);
+  await save(stack, stack.address().url);
+  expect((await storedOn(phone)).rows).toHaveLength(1);
+
+  await revoke(stack);
+
+  await expect(phone.getByText('등록되지 않은 기기')).toBeVisible();
+  expect(await storedOn(phone)).toMatchObject(NOTHING_SAVED);
+});
+
+test('입력 화면을 켜 둔 채 등록이 풀리면 지우고, 그 뒤에 눌러도 다시 저장하지 않는다', async ({ freshStack: stack }) => {
+  const { phone } = stack;
+  const authenticator = await addAuthenticator(phone, true);
+  const { url } = stack.address();
+  await save(stack, url);
+  await requestAgain(stack, url);
+  const manual = phone.getByRole('button', { name: '직접 입력' });
+  await expect(manual).toBeVisible();
+  authenticator.touches.length = 0;
+
+  await revoke(stack);
+  await expect.poll(() => storedOn(phone)).toMatchObject(NOTHING_SAVED);
+  await manual.click();
+  await enter(phone, CREDENTIALS);
+
+  await expect(phone.getByText('등록되지 않은 기기')).toBeVisible();
+  expect(await storedOn(phone)).toMatchObject(NOTHING_SAVED);
+  expect(authenticator.touches).toEqual([]);
+});
+
+test('등록이 풀린 뒤 다시 열면 저장값과 패스키 정보를 지운다', async ({ freshStack: stack }) => {
+  const { phone } = stack;
+  await addAuthenticator(phone, true);
+  await save(stack, stack.address().url);
+  await phone.goto('about:blank');
+
+  const db = new Database(stack.databasePath);
+  db.deleteDevice(await phoneId(stack));
+  db.close();
+  await phone.goto(stack.server.url);
+
+  await expect(phone.getByText('등록되지 않은 기기')).toBeVisible();
+  expect(await storedOn(phone)).toMatchObject(NOTHING_SAVED);
+});
+
+test('휴대폰 시계만 어긋난 401 에는 저장값이 남는다', async ({ stack, authenticator }) => {
+  const { url } = stack.address();
+  await save(stack, url);
+  const { phone } = stack;
+  authenticator.touches.length = 0;
+
+  // 붙들린 조회를 거두고 2분 빠른 시계로 다시 묻게 한다.
+  await phone.evaluate(() => {
+    const real = Date.now.bind(Date);
+    Date.now = () => real() + 120_000;
+    dispatchEvent(new Event('online'));
+  });
+
+  await expect(phone.getByText('등록되지 않은 기기')).toBeVisible();
+  expect(await savedOrigins(phone)).toEqual([new URL(url).origin]);
+  expect((await storedOn(phone)).passkey).toBe('id');
+  await phone.reload();
+  await expect(phone.getByText('대기 중인 요청이 없습니다')).toBeVisible();
+});

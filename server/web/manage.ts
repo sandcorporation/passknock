@@ -1,4 +1,4 @@
-// 대기 옆의 화면: 기기, 토큰, 기록, 설정. 볼 때마다 새로 읽는다.
+// 대기 옆의 화면: 기기, 토큰, 기록, 설정(알림, 저장된 사이트). 볼 때마다 새로 읽는다.
 import {
   CreatedToken,
   deviceCall,
@@ -11,11 +11,14 @@ import {
 import type { DeviceKey } from '@passknock/protocol/keystore';
 import { element, STATUS } from './form.ts';
 import { isOn, sendTest, serverKey, turnOff, turnOn, unavailable } from './push.ts';
+import { savedStore } from './vault.ts';
 
 interface Screen {
   key: DeviceKey;
   root: HTMLElement;
   notice: HTMLElement;
+  /** `origin` 의 저장값을 지운다. 없으면 모두. */
+  forget(origin?: string): Promise<void>;
 }
 
 const date = (time: number) => new Date(time).toLocaleString('ko-KR');
@@ -35,11 +38,11 @@ function attempt(screen: Screen, failure: string, run: () => Promise<void>, butt
     .finally(() => button && (button.disabled = false));
 }
 
-function row(texts: string[], remove?: (button: HTMLButtonElement) => void): HTMLLIElement {
+function row(texts: string[], remove?: (button: HTMLButtonElement) => void, label = '폐기'): HTMLLIElement {
   const item = element('li');
   item.append(...texts.map((text) => element('div', text)));
   if (remove) {
-    const button = element('button', '폐기');
+    const button = element('button', label);
     button.type = 'button';
     button.addEventListener('click', () => remove(button));
     item.append(button);
@@ -143,7 +146,7 @@ async function records(screen: Screen): Promise<void> {
   fill(list, rows, '기록 없음');
 }
 
-async function settings(screen: Screen): Promise<void> {
+async function alerts(screen: Screen, root: HTMLElement): Promise<void> {
   const state = element('p');
   const toggle = element('button');
   const test = element('button', '시험 알림');
@@ -153,7 +156,7 @@ async function settings(screen: Screen): Promise<void> {
   const reason = unavailable();
   if (reason) {
     state.textContent = reason;
-    screen.root.prepend(state);
+    root.append(state);
     return;
   }
   // 누른 뒤에 받아 오면 권한을 물을 때 사용자의 동작이 끊길 수 있다.
@@ -182,14 +185,60 @@ async function settings(screen: Screen): Promise<void> {
     attempt(screen, '보내지 못했습니다', send, test);
   });
   show();
-  screen.root.prepend(state, toggle, test);
+  root.append(state, toggle, test);
+}
+
+/** 이 휴대폰에 저장한 사이트. 아이디와 비밀번호는 보이지 않는다. */
+async function savedSites(screen: Screen, root: HTMLElement): Promise<void> {
+  const list = element('ul');
+  const clear = element('button', '모두 지우기');
+  clear.type = 'button';
+  clear.className = 'secondary';
+  root.append(element('h2', '저장된 사이트'), list, clear);
+
+  function remove(button: HTMLButtonElement, origin?: string): void {
+    const run = async () => {
+      await screen.forget(origin);
+      await refresh();
+    };
+    attempt(screen, '지우지 못했습니다', run, button);
+  }
+
+  async function refresh(): Promise<void> {
+    const [saved, passkey] = await Promise.all([savedStore.rows(), savedStore.passkey()]);
+    const rows = saved.map(({ origin, formOrigin }) => {
+      const texts = [new URL(origin).host];
+      if (formOrigin !== origin) texts.push(`보내는 곳: ${new URL(formOrigin).host}`);
+      return row(texts, (button) => remove(button, origin), '지우기');
+    });
+    fill(list, rows, '저장된 사이트 없음');
+    // 저장값이 없어도 패스키 정보나 PRF 판정이 남아 있으면 처음 상태로 만들 수 있다.
+    clear.hidden = saved.length === 0 && passkey === undefined;
+  }
+
+  clear.addEventListener('click', () => remove(clear));
+  await refresh();
+}
+
+async function settings(screen: Screen): Promise<void> {
+  const above = element('div');
+  const below = element('div');
+  screen.root.prepend(above, below);
+  // 알림을 불러오지 못해도 저장된 사이트는 보인다.
+  await Promise.all([alerts(screen, above), savedSites(screen, below)]);
 }
 
 const SCREENS = { devices, tokens, history: records, settings };
 const isScreen = (tab: string): tab is keyof typeof SCREENS => tab in SCREENS;
 
 /** `pending` 은 대기 화면의 요소다. 다른 탭을 보는 동안 숨긴다. */
-export function tabBar(nav: HTMLElement, pending: HTMLElement[], container: HTMLElement, key: DeviceKey) {
+export function tabBar(
+  nav: HTMLElement,
+  pending: HTMLElement[],
+  container: HTMLElement,
+  key: DeviceKey,
+  forget: Screen['forget'],
+) {
   const buttons = [...nav.querySelectorAll('button')];
 
   function select(tab: string): void {
@@ -203,7 +252,7 @@ export function tabBar(nav: HTMLElement, pending: HTMLElement[], container: HTML
     notice.setAttribute('role', 'status');
     root.append(notice);
     container.append(root);
-    const screen: Screen = { key, root, notice };
+    const screen: Screen = { key, root, notice, forget };
     attempt(screen, '불러오지 못했습니다', () => SCREENS[tab](screen));
   }
 

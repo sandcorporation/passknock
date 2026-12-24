@@ -5,7 +5,7 @@ import { PLACES, type Row } from './leaks.ts';
 
 export const COUNTS = 'leak-counts';
 
-const HEADINGS = ['input', 'keydown', 'fetch', 'XHR', '폴링', '저장소·채널', 'MCP', '서버 로그', 'DB', 'WAL'];
+const HEADINGS = ['input', 'keydown', 'fetch', 'XHR', '폴링', '저장소·채널', 'MCP', '서버 로그', 'DB', 'WAL', '휴대폰 DB', 'localStorage', '캐시'];
 
 export default class CountsReporter implements Reporter {
   /** 시험 파일의 순서로 낸다. 대조군이 먼저다. */
@@ -23,7 +23,7 @@ export default class CountsReporter implements Reporter {
   onEnd(): void {
     if (this.#rows.length === 0) return;
     const table = [
-      '표식 값 건수 (AI 탭 감지기 여섯, 서버 밖 네 곳)',
+      '표식 값 건수 (AI 탭 감지기 여섯, 서버 밖 네 곳, 휴대폰 저장소 세 곳)',
       '',
       `| 시험 | ${HEADINGS.join(' | ')} |`,
       `|---|${HEADINGS.map(() => '---:').join('|')}|`,
