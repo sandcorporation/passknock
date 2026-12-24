@@ -23,7 +23,13 @@ test('릴리스 zip 을 풀어 올리면 서비스 워커가 뜬다', async () =
   try {
     const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
     expect(worker.url()).toMatch(/^chrome-extension:\/\/[a-p]{32}\/background\.js$/);
-    expect(await worker.evaluate(() => chrome.runtime.getManifest().name)).toBe('passknock');
+    const manifest = await worker.evaluate(() => chrome.runtime.getManifest());
+    expect(manifest.name).toBe('passknock');
+    expect(manifest.description).toMatch(/passknock/);
+    expect(manifest.version).toMatch(/^\d+\.\d+\.\d+$/);
+    const { permissions, origins } = await worker.evaluate(() => chrome.permissions.getAll());
+    expect(permissions?.sort()).toEqual(['alarms', 'scripting', 'storage', 'webRequest']);
+    expect(origins).toEqual(['<all_urls>']);
     // `localhost` 를 받는 개발 설정은 꺼진 채로 나간다.
     expect(await worker.evaluate(() => chrome.storage.local.get('developer'))).toEqual({});
     const settings = await context.newPage();

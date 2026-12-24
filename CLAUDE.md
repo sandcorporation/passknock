@@ -16,7 +16,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 - `pnpm lint` · `pnpm typecheck` · `pnpm test`(단위) · `pnpm e2e`(묶기·지금 릴리스 받기 포함, 도커 필요)
 - 가짜 OIDC 는 `server/test/fake-oidc.ts`(단위·e2e 공용)
 - `pnpm build` 확장 `extension/dist`, 휴대폰 웹 `server/web/dist`
-- `pnpm pack:extension` `dist/passknock-extension.zip` · `scripts/ci/actionlint.sh` · `node scripts/ci/public-check.ts` · `node scripts/ci/sea-smoke.ts`(build 뒤, 단일 실행 파일로 묶어 띄우기) · `scripts/ci/image-smoke.sh`(도커)
+- `pnpm pack:extension` `dist/passknock-extension.zip`(스토어에도 내는 것, 버전 `1.0.<커밋 수>`. 스토어 글·개인정보는 `docs/store/`, 권한을 바꾸면 함께) · `scripts/ci/actionlint.sh` · `node scripts/ci/public-check.ts` · `node scripts/ci/sea-smoke.ts`(build 뒤, 단일 실행 파일로 묶어 띄우기) · `scripts/ci/image-smoke.sh`(도커)
 - compose 는 `.env.example` 의 키. 이미지 안에서도 protocol 은 workspace 링크로 둔다
 - `pnpm start` 환경변수 `PASSKNOCK_PUBLIC_URL`, `PASSKNOCK_DB`, `PASSKNOCK_PORT`(기본 8080), OIDC(선택. 넷이 모두 비면 설치 코드만으로 등록, 하나라도 있으면 넷 다) `PASSKNOCK_OIDC_ISSUER`·`_CLIENT_ID`·`_CLIENT_SECRET`, `PASSKNOCK_ALLOWED_USERS`(쉼표. `@` 가 있으면 확인된 이메일, 없으면 `sub`). 제공자의 redirect URI 는 `<공개 주소>/auth/callback`
 - `pnpm install-code`(이미지 안에서는 `passknock install-code`) 새 설치 코드(`PASSKNOCK_DB`). 휴대폰이 없으면 시작할 때도 낸다

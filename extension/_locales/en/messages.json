@@ -1,0 +1,6 @@
+{
+  "name": { "message": "passknock" },
+  "description": {
+    "message": "Type your AI agent's logins from your phone. Works with the passknock server you run."
+  }
+}
