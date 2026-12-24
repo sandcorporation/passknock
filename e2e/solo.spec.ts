@@ -56,7 +56,7 @@ test('휴대폰이 있으면 「다른 휴대폰에 연결」만 보이고, 새�
     env: { PASSKNOCK_DB: databasePath },
   });
   await added.reload();
-  // 아이폰 Safari 에는 홈 화면 안내가 코드 칸보다 먼저 온다.
+  // 아이폰 브라우저에는 홈 화면 안내가 코드 칸보다 먼저 온다.
   await expect(added.locator('#app > *').first()).toHaveText('홈 화면에 추가한 뒤 그 앱에서 등록하세요');
   await added.getByLabel('설치 코드').fill(/Install code: (\S+)/.exec(stdout)![1]!);
   await added.getByRole('button', { name: '등록' }).click();

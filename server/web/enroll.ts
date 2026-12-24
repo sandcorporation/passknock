@@ -2,7 +2,7 @@
 import { EnrollOptions, PROTOCOL_VERSION, type PhoneRegistration } from '@passknock/protocol';
 import type { DeviceKey } from '@passknock/protocol/keystore';
 import { element } from './form.ts';
-import { inIphoneSafari } from './home-screen.ts';
+import { inIphoneBrowser } from './home-screen.ts';
 import { joinAsPhone } from './pairing.ts';
 import { t } from './texts.ts';
 
@@ -18,7 +18,7 @@ function refusal(status: number, oidc: boolean): string {
 function homeScreenHint(): HTMLElement[] {
   const standalone =
     (navigator as { standalone?: boolean }).standalone === true || matchMedia('(display-mode: standalone)').matches;
-  if (!inIphoneSafari({ userAgent: navigator.userAgent, standalone })) return [];
+  if (!inIphoneBrowser({ userAgent: navigator.userAgent, standalone })) return [];
   return [element('p', t.addToHomeScreen)];
 }
 
