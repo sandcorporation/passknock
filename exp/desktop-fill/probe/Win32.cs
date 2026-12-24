@@ -116,12 +116,56 @@ internal static class Win32
         return on;
     }
 
-    /// <summary>창을 앞으로 꺼낸다. 거절되면 ALT, 그다음 입력 큐 붙이기를 쓴다. 끝내 안 되면 false.</summary>
-    public static bool BringToFront(IntPtr hwnd)
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfo")]
+    private static extern bool GetParameter(uint action, uint param, out uint value, uint flags);
+    [DllImport("user32.dll", EntryPoint = "SystemParametersInfo")]
+    private static extern bool SetParameter(uint action, uint param, IntPtr value, uint flags);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern IntPtr LoadKeyboardLayout(string id, uint flags);
+    [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern bool GetGUIThreadInfo(uint thread, ref GuiThread info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct GuiThread
+    {
+        public int Size;
+        public int Flags;
+        public IntPtr Active;
+        public IntPtr Focus;
+        public IntPtr Capture;
+        public IntPtr MenuOwner;
+        public IntPtr MoveSize;
+        public IntPtr Caret;
+        public int Left, Top, Right, Bottom;
+    }
+
+    /// <summary>입력 직후 다른 프로그램이 앞으로 나오지 못하는 시간(ms). 0 이면 언제든 나올 수 있다.</summary>
+    public static uint ForegroundLockTimeout()
+    {
+        GetParameter(0x2000, 0, out var value, 0);
+        return value;
+    }
+
+    public static bool SetForegroundLockTimeout(uint ms) => SetParameter(0x2001, 0, new IntPtr(ms), 0x0002);
+
+    /// <summary>포커스를 가진 창에 한국어 자판으로 바꾸라고 알린다.</summary>
+    public static void RequestKorean(IntPtr window)
+    {
+        var info = new GuiThread { Size = Marshal.SizeOf<GuiThread>() };
+        var target = GetGUIThreadInfo(GetWindowThreadProcessId(window, out _), ref info) && info.Focus != IntPtr.Zero
+            ? info.Focus
+            : window;
+        PostMessage(target, 0x0050, IntPtr.Zero, LoadKeyboardLayout("00000412", 1));
+    }
+
+    public static void Chord(ushort modifier, ushort vk) =>
+        Send(new[] { Key(modifier, 0, 0), Key(vk, 0, 0), Key(vk, 0, KeyUp), Key(modifier, 0, KeyUp) });
+
+    /// <summary>창을 앞으로 꺼낸다. 거절되면 ALT, 그다음 입력 큐 붙이기를 쓴다. 몇 번째에 됐는지(0 은 이미 앞), 끝내 안 되면 -1.</summary>
+    public static int BringToFront(IntPtr hwnd)
     {
         for (var attempt = 0; attempt < 6; attempt++)
         {
-            if (GetForegroundWindow() == hwnd) return true;
+            if (GetForegroundWindow() == hwnd) return attempt;
             var front = GetWindowThreadProcessId(GetForegroundWindow(), out _);
             var mine = GetCurrentThreadId();
             if (attempt >= 2) Press(0x12);
@@ -130,9 +174,9 @@ internal static class Win32
             BringWindowToTop(hwnd);
             SetForegroundWindow(hwnd);
             if (attempt >= 4) AttachThreadInput(mine, front, false);
-            if (Wait.Until(() => GetForegroundWindow() == hwnd, 500)) return true;
+            if (Wait.Until(() => GetForegroundWindow() == hwnd, 500)) return attempt + 1;
         }
-        return false;
+        return -1;
     }
 
     /// <summary>다른 프로세스의 WM_GETTEXT.</summary>

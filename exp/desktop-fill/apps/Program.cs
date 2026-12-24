@@ -121,7 +121,9 @@ internal static class Program
     private static Forms.Form Cover()
     {
         var form = Window("Cover", 560, 40, 380, 260);
-        form.Controls.Add(new Forms.TextBox { Location = new Drawing.Point(24, 24), Width = 280 });
+        var work = new Forms.TextBox { Location = new Drawing.Point(24, 24), Width = 280 };
+        work.TextChanged += (_, _) => Live(work.Text, "");
+        form.Controls.Add(work);
         form.Shown += (_, _) => Ready(form.Handle, "cover");
         return form;
     }

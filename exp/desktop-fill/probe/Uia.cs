@@ -96,7 +96,7 @@ internal static class Uia
                 if (value == secret) return "원문";
                 if (value.Trim(value[0]).Length == 0) return $"가림 글자 U+{(int)value[0]:X4} ×{value.Length}";
                 if (value.Contains(secret)) return "원문 포함";
-                return $"다른 값(길이 {value.Length})";
+                return $"'{value}'";
             }
             catch (Exception e)
             {
@@ -115,6 +115,9 @@ internal static class Uia
         if (hwnd != IntPtr.Zero) results["WM_GETTEXT"] = Describe(() => Win32.WindowText(hwnd) ?? throw new TimeoutException());
         return results;
     }
+
+    public static string Value(IUIAutomationElement element) =>
+        (element.GetCurrentPattern(ValuePattern) as IUIAutomationValuePattern)?.CurrentValue ?? "";
 
     public static string Dump(IntPtr window)
     {

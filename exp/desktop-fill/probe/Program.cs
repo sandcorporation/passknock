@@ -30,7 +30,8 @@ internal sealed class Trial
     public long? FoundMs { get; set; }
     public int FindAttempts { get; set; }
     public string Submit { get; set; } = "";
-    public bool? CameToFront { get; set; }
+    /// <summary>방법 A 에서 시험 앱이 앞 창이 된 첫 단계. 끝까지 안 나왔으면 "".</summary>
+    public string? FrontAt { get; set; }
     public Dictionary<string, string>? ReadBack { get; set; }
     public Dictionary<string, string> Expected { get; set; } = new();
     public JsonNode? Received { get; set; }
@@ -87,6 +88,10 @@ internal static class Program
             $"세션 {Process.GetCurrentProcess().SessionId}, 대화형 {Environment.UserInteractive}, "
                 + $"화면 {screen.Width}x{screen.Height}, 화면 낭독기 표시 {Win32.ScreenReaderFlag()}",
         };
+        // 러너는 아무 프로그램이나 앞으로 나올 수 있게 돼 있을 수 있다. 사용자 PC 의 윈도우 기본값으로 맞춘다.
+        var before = Win32.ForegroundLockTimeout();
+        var changed = Win32.SetForegroundLockTimeout(200000);
+        environment.Add($"전경 잠금 시간: 러너 값 {before}ms → 시험 값 {Win32.ForegroundLockTimeout()}ms (설정 {changed})");
 
         using var coverApp = new TestApp(new AppSpec("cover", apps, new[] { "cover" }), root);
         if (!coverApp.WaitReady(30000)) throw new InvalidOperationException("가림 창이 뜨지 않음 " + coverApp.Errors);
@@ -112,6 +117,10 @@ internal static class Program
                 Environment = new() { ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = Flag },
             }, environment);
 
+        Measure(new AppSpec("WinForms", apps, new[] { "winforms" }), environment, Hangul);
+        Measure(electron, environment, Hangul);
+        Measure(webview, environment, Hangul);
+
         var controls = Trials.Any(t => t.App is "WinForms" or "WPF" && t.Method != "빈 제출" && t.Outcome == Outcome.Ok);
         var targetsRan = new[] { "Electron", "WebView2" }.All(name =>
             Trials.Any(t => t.App == name && t.Outcome is Outcome.Ok or Outcome.App));
@@ -123,10 +132,13 @@ internal static class Program
     private static int Succeeded(string app, string method) =>
         Trials.Count(t => t.App == app && t.Method == method && t.Outcome == Outcome.Ok);
 
-    private static void Measure(AppSpec spec, List<string> environment)
+    private const string Hangul = "B(한글 상태)";
+
+    private static void Measure(AppSpec spec, List<string> environment, string? only = null)
     {
-        var runs = new List<(string Method, int Rep)> { ("빈 제출", 1) };
-        foreach (var method in new[] { "A", "B" })
+        var runs = new List<(string Method, int Rep)>();
+        if (only == null) runs.Add(("빈 제출", 1));
+        foreach (var method in only == null ? new[] { "A", "B" } : new[] { only })
             for (var rep = 1; rep <= Reps; rep++)
                 runs.Add((method, rep));
 
@@ -176,11 +188,27 @@ internal static class Program
         trial.KeyboardLayout = Win32.KeyboardLayoutOf(app.Window);
 
         var front = trial.Method == "A" ? cover.Window : app.Window;
-        if (!Win32.BringToFront(front))
+        var attempt = Win32.BringToFront(front);
+        if (attempt > 0 && trial.Method != "A") trial.Notes.Add($"앱 창 앞으로 꺼내기 {attempt}번째 시도에 됨");
+        if (attempt < 0)
         {
             trial.Fail(Outcome.Runner, $"창을 앞으로 꺼내지 못함 (앞 창 class={Win32.ClassOf(Win32.GetForegroundWindow())})");
             Screenshot(trial);
             return;
+        }
+
+        if (trial.Method == "A")
+        {
+            // 사용자가 다른 창에서 막 글자를 친 상태를 만든다.
+            var typed = (int?)cover.Last("live")?["id"] ?? 0;
+            Win32.Type("x");
+            if (!cover.WaitLive("id", typed + 1, 2000))
+            {
+                trial.Fail(Outcome.Runner, "가림 창에 글자가 안 들어감");
+                return;
+            }
+            trial.FrontAt = "";
+            CheckFront(app, trial, "넣기 전");
         }
 
         var fields = FindFields(app, trial);
@@ -194,14 +222,17 @@ internal static class Program
         if (trial.Rep == 1 && trial.Method == "A")
             File.WriteAllText(Path.Combine(output, $"tree-{Slug(trial)}.txt"), Uia.Dump(app.Window));
 
+        if (trial.Method == "A") CheckFront(app, trial, "칸 찾기");
         var id = trial.Method == "빈 제출" ? "" : Secret(12);
         var password = trial.Method == "빈 제출" ? "" : Secret(16);
         trial.Expected = new() { ["id"] = id, ["pw"] = password };
 
         if (trial.Method == "A") SetValues(app, trial, fields, id, password);
-        else if (trial.Method == "B" && !TypeValues(app, trial, fields, id, password)) { Screenshot(trial); return; }
+        else if (trial.Method == Hangul && !SwitchToHangul(app, trial, fields)) { Screenshot(trial); return; }
+        if (trial.Method is "B" or Hangul && !TypeValues(app, trial, fields, id, password)) { Screenshot(trial); return; }
 
         if (password.Length > 0) trial.ReadBack = Uia.ReadBack(fields.Password, password);
+        if (trial.Method == "A") CheckFront(app, trial, "되읽기");
         if (trial.Rep == 1) Screenshot(trial);
         SubmitForm(app, trial, fields);
         Judge(app, trial, id, password);
@@ -229,16 +260,51 @@ internal static class Program
         {
             try { Uia.SetValue(element, value); }
             catch (Exception e) { trial.Notes.Add($"SetValue({name}) {Uia.Error(e)} {e.Message}"); }
-            CheckFront(app, trial);
+            // 앱이 알리는 글자 수로 다음 동작의 때만 잡는다. 안 와도 제출해서 무엇을 받았는지 본다.
+            if (!app.WaitLive(name, value.Length, 2000))
+                trial.Notes.Add($"SetValue({name}) 뒤 2초 안에 앱 상태의 글자 수가 맞지 않음");
+            CheckFront(app, trial, $"SetValue({name})");
         }
-        // 앱이 알리는 글자 수로 다음 동작의 때만 잡는다. 안 와도 제출해서 무엇을 받았는지 본다.
-        if (!app.WaitLive("id", id.Length, 2000) || !app.WaitLive("pw", password.Length, 2000))
-            trial.Notes.Add("SetValue 뒤 2초 안에 앱 상태의 글자 수가 맞지 않음");
-        CheckFront(app, trial);
     }
 
-    private static void CheckFront(TestApp app, Trial trial) =>
-        trial.CameToFront = trial.CameToFront == true || Win32.GetForegroundWindow() == app.Window;
+    private static void CheckFront(TestApp app, Trial trial, string step)
+    {
+        if (trial.FrontAt == "" && Win32.GetForegroundWindow() == app.Window) trial.FrontAt = step;
+    }
+
+    /// <summary>한국어 입력기를 한글 상태로 만들고, 두벌식 r·k 가 한글이 되는지 확인한 뒤 칸을 비운다.</summary>
+    private static bool SwitchToHangul(TestApp app, Trial trial, Uia.Fields fields)
+    {
+        if (!Focus(trial, fields.Id) || Win32.GetForegroundWindow() != app.Window)
+        {
+            trial.Fail(Outcome.Unknown, "아이디 칸에 포커스를 못 줌");
+            return false;
+        }
+        Win32.RequestKorean(app.Window);
+        if (!Wait.Until(() => Win32.KeyboardLayoutOf(app.Window).EndsWith("0412"), 3000))
+        {
+            trial.Fail(Outcome.Runner, "한국어 자판으로 바뀌지 않음 " + Win32.KeyboardLayoutOf(app.Window));
+            return false;
+        }
+        trial.KeyboardLayout = Win32.KeyboardLayoutOf(app.Window);
+        bool Probe()
+        {
+            Win32.Press(0x52);
+            Win32.Press(0x4B);
+            var hangul = Wait.Until(() => Uia.Value(fields.Id).Any(c => c is >= '\u1100' and <= '\uD7A3'), 1000);
+            var seen = Uia.Value(fields.Id);
+            Win32.Chord(0x11, 0x41);
+            Win32.Press(0x08);
+            var cleared = Wait.Until(() => Uia.Value(fields.Id) == "", 1000);
+            trial.Notes.Add($"r·k 를 눌러 '{seen}'" + (cleared ? "" : ", 칸이 안 비워짐"));
+            return hangul && cleared;
+        }
+        if (Probe()) return true;
+        Win32.Press(0x15); // 한/영
+        if (Probe()) return true;
+        trial.Fail(Outcome.Runner, "한글 상태를 만들지 못함");
+        return false;
+    }
 
     private static bool Focus(Trial trial, IUIAutomationElement element)
     {
@@ -291,10 +357,10 @@ internal static class Program
             }
             catch (Exception e) { trial.Notes.Add("Invoke " + Uia.Error(e)); }
         }
-        if (trial.Method == "A") CheckFront(app, trial);
+        if (trial.Method == "A") CheckFront(app, trial, "Invoke");
         if (trial.Submit != "") return;
 
-        if (!Win32.BringToFront(app.Window) || !Focus(trial, fields.Password) || Win32.GetForegroundWindow() != app.Window)
+        if (Win32.BringToFront(app.Window) < 0 || !Focus(trial, fields.Password) || Win32.GetForegroundWindow() != app.Window)
         {
             trial.Submit = "Enter 못 보냄";
             return;
@@ -383,7 +449,7 @@ internal static class Program
                 + $"| {t.Count(x => x.Outcome == Outcome.App)} / {t.Count(x => x.Outcome == Outcome.Runner)} / {t.Count(x => x.Outcome == Outcome.Unknown)} "
                 + $"| {string.Join(", ", t.Select(x => x.FoundMs is { } ms ? $"{ms} ({x.FindAttempts})" : "-"))} "
                 + $"| {Join(t.Select(x => x.Submit))} | {Join(readBack)} "
-                + $"| {(group.Key.Method == "A" ? $"{t.Count(x => x.CameToFront == true)}/{t.Count}" : "")} "
+                + $"| {(group.Key.Method == "A" ? $"{t.Count(x => !string.IsNullOrEmpty(x.FrontAt))}/{t.Count} {Join(t.Select(x => x.FrontAt ?? ""))}" : "")} "
                 + $"| {Join(t.Select(x => x.Reason).Concat(t.SelectMany(x => x.Notes)))} |");
         }
         File.WriteAllText(Path.Combine(output, "summary.md"), text.ToString());
