@@ -7,7 +7,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 |---|---|
 | `protocol/` | 메시지 형식(버전 `v`), 요청·답의 서명과 암호화, 페어링(`join`·`approve`·`voucher`), 기기 서명 호출, IndexedDB 키 보관소. 서버·확장·휴대폰 웹이 같이 쓴다 |
 | `server/src/` | `auth`(토큰·기기 서명) · `oidc`·`web-login`(로그인·휴대폰 등록) · `install-code` · `pairing`·`pairing-api`(페어링 중계) · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api`·`manage-api`(기기·토큰·기록) · `revocation`(폐기) · `push`·`push-api`·`push-transport`(알림, 공개 호스트만) · `mcp` · `db` · `clock` |
-| `server/web/` | 휴대폰 웹. `vault`(저장 DB `passknock-saved`·패스키 PRF 키)·`remember`(요청 하나의 저장·승인 판단, 저장값 지우기)·`registration`(모르는 기기 401), `public/`(CSS·manifest·아이콘), `sw.ts`(알림만) |
+| `server/web/` | 휴대폰 웹. `vault`(저장 DB `passknock-saved`·공개키 봉하기, 개인키는 패스키 PRF 로 감쌈)·`remember`(요청 하나의 저장·승인 판단, 저장값 지우기)·`registration`(모르는 기기 401), `public/`(CSS·manifest·아이콘), `sw.ts`(알림만) |
 | `extension/src/` | `options`(설정·페어링 화면) · `login`(순서·화면마다 새 묶음) · `tabs`(전용 탭) · `settle`(누른 뒤 다음 화면) · `page/`(칸 찾기·입력·막는 것) · `connection`(서버) · `browser`(시험용 경계) |
 | `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/`. 공격 `attack.spec`(감지기·휴대폰 저장소 검색기 `leaks`, 건수 표 `counts-reporter` → 잡 요약)·거절 `refusals.spec` |
 | `scripts/ci/` | PR 검사의 계획·판정(`gate.ts`), 공개 저장소 검사, actionlint, 이미지 확인 |

@@ -103,7 +103,7 @@ async function answer(
     if (input.kind !== 'values') return dismiss(input.kind);
     typed = input;
     ({ values } = input);
-    // 사용자가 누른 순간이라야 지문 창이 뜬다. 취소해도 값은 보낸다.
+    // 처음 저장하는 휴대폰은 지문을 묻는다. 사용자가 누른 순간이라야 창이 뜬다. 취소해도 값은 보낸다.
     if (input.keep) await memory.hold();
   }
   // 지문 창이 떠 있는 사이에 끝났거나 화면이 바뀌었으면 보내지 않는다.

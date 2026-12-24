@@ -12,7 +12,7 @@ const CREDENTIALS = { username: MARK.username, password: MARK.password };
 function storedOn(phone: Page) {
   return phone.evaluate(async () => {
     const names = (await indexedDB.databases()).map(({ name, version }) => `${name}@${version}`);
-    if (!names.includes('passknock-saved@1')) return { names, rows: [], passkey: undefined };
+    if (!names.includes('passknock-saved@2')) return { names, rows: [], passkey: undefined };
     const database = await new Promise<IDBDatabase>((resolve) => {
       const open = indexedDB.open('passknock-saved');
       open.onsuccess = () => resolve(open.result);
@@ -155,11 +155,15 @@ for (const { name, path, typed, after } of SHAPES) {
     await first.closed;
     await restore();
 
-    // 키도 원문도 디스크에 없고, 기기 키의 DB 는 그대로다.
+    // 처음 저장하는 휴대폰은 패스키를 만들 때 한 번만 지문을 묻는다.
+    expect(authenticator.touches).toEqual(['create']);
+    // 원문은 디스크에 없고, 기기 키의 DB 는 그대로다.
     const found = await storedOn(phone);
-    expect(found.names.sort()).toEqual(['passknock-saved@1', 'passknock@1']);
-    expect(found.passkey).toBe('id');
-    expect(found.rows.map((row) => Object.keys(row).sort())).toEqual([['ciphertext', 'formOrigin', 'iv', 'origin']]);
+    expect(found.names.sort()).toEqual(['passknock-saved@2', 'passknock@1']);
+    expect(found.passkey).toBe('id,keys');
+    expect(found.rows.map((row) => Object.keys(row).sort())).toEqual([
+      ['ciphertext', 'ephemeralKey', 'formOrigin', 'iv', 'origin'],
+    ]);
     expect(found.rows[0]!.origin).toContain(host);
     for (const value of Object.values(CREDENTIALS)) expect(JSON.stringify(found.rows)).not.toContain(value);
 
@@ -500,9 +504,108 @@ test('승인할 때 지문을 취소하면 직접 입력으로 이어진다', as
 
   const login = await requestAgain(stack, url);
   await useSaved(phone);
-  // 저장이 켜진 채 낸 값이라 다시 지문을 묻고, 취소하면 저장되지 않는다.
+  // 저장은 공개키로 하므로 지문을 다시 묻지 않는다.
   await enter(phone, CREDENTIALS);
-  await submitted(stack, login.id, NOT_SAVED);
+  await submitted(stack, login.id);
+  expect(await savedOrigins(phone)).toEqual([new URL(url).origin]);
+});
+
+test('공개키가 있는 휴대폰은 거절된 값을 다시 넣어 저장값을 바꿀 때도 패스키를 부르지 않는다', async ({ stack, authenticator }) => {
+  const { url, domain } = stack.address();
+  await save(stack, url);
+  const { phone } = stack;
+  const changed = { ...MARK, password: 'PKMARK-PASS-new' };
+  stack.site.accounts.set(domain, changed);
+  authenticator.touches.length = 0;
+  const restore = await shortenQuiet(stack);
+
+  const login = await requestAgain(stack, url);
+  await tap(phone, '직접 입력');
+  await enter(phone, CREDENTIALS);
+  await expect(phone.getByRole('alert')).toHaveText('사이트가 거절 · 남은 횟수 2');
+  await enter(phone, { username: changed.username, password: changed.password });
+  await submitted(stack, login.id);
+  expect(authenticator.touches).toEqual([]);
+
+  const again = await requestAgain(stack, url);
+  await useSaved(phone);
+  await submitted(stack, again.id);
+  expect(authenticator.touches).toEqual(['get']);
+  await restore();
+});
+
+/** 앞 판(버전 1) 모양의 DB 를 둔다. 줄 하나와, `judged` 가 없으면 지금 적힌 패스키의 id 만 담는다. */
+function plantOld(phone: Page, origin: string, judged?: { unsupported: true }) {
+  return phone.evaluate(
+    async ([at, judgement]) => {
+      const done = <T>(request: IDBRequest<T>) =>
+        new Promise<T>((resolve) => (request.onsuccess = () => resolve(request.result)));
+      let passkey: object | undefined = judgement;
+      if (!passkey) {
+        const now = await done(indexedDB.open('passknock-saved'));
+        const read = now.transaction('passkey').objectStore('passkey').get('self') as IDBRequest<{ id: Uint8Array }>;
+        passkey = { id: (await done(read)).id };
+        now.close();
+      }
+      await done(indexedDB.deleteDatabase('passknock-saved'));
+      const open = indexedDB.open('passknock-saved', 1);
+      open.onupgradeneeded = () => {
+        open.result.createObjectStore('sites', { keyPath: 'origin' });
+        open.result.createObjectStore('passkey');
+      };
+      const old = await done(open);
+      const transaction = old.transaction(['sites', 'passkey'], 'readwrite');
+      transaction.objectStore('passkey').put(passkey, 'self');
+      const row = { origin: at, formOrigin: at, iv: new Uint8Array(12), ciphertext: new ArrayBuffer(32) };
+      transaction.objectStore('sites').put(row);
+      await new Promise((resolve) => (transaction.oncomplete = resolve));
+      old.close();
+    },
+    [origin, judged] as const,
+  );
+}
+
+test('앞 판의 DB 로 열면 옛 줄은 없어지고, 남은 패스키로 get 한 번에 키 쌍이 생긴다', async ({ stack, authenticator }) => {
+  const { url } = stack.address();
+  await save(stack, url);
+  const { phone } = stack;
+  await plantOld(phone, new URL(url).origin);
+  await phone.reload();
+  await openSettingsTab(phone);
+  await expect(phone.getByRole('listitem')).toHaveText('저장된 사이트 없음');
+  expect(await storedOn(phone)).toMatchObject({ rows: [], passkey: 'id' });
+  await phone.getByRole('button', { name: '대기' }).click();
+  authenticator.touches.length = 0;
+  const restore = await shortenQuiet(stack);
+
+  const first = await requestAgain(stack, url);
+  await enter(phone, CREDENTIALS);
+  await submitted(stack, first.id);
+  expect(authenticator.touches).toEqual(['get']);
+  expect(await storedOn(phone)).toMatchObject({ passkey: 'id,keys' });
+
+  const second = await requestAgain(stack, url);
+  await tap(phone, '직접 입력');
+  await enter(phone, CREDENTIALS);
+  await submitted(stack, second.id);
+  expect(authenticator.touches).toEqual(['get']);
+  await restore();
+});
+
+test('앞 판의 PRF 판정은 남는다', async ({ stack, authenticator }) => {
+  const { url } = stack.address();
+  const { phone } = stack;
+  await phone.goto(stack.server.url);
+  await plantOld(phone, new URL(url).origin, { unsupported: true });
+  await phone.reload();
+
+  await request(stack, url);
+  await confirm(stack);
+
+  await expect(phone.getByLabel('비밀번호')).toHaveAttribute('type', 'password');
+  await expect(phone.getByRole('checkbox')).toHaveCount(0);
+  expect(await storedOn(phone)).toMatchObject({ rows: [], passkey: 'unsupported' });
+  expect(authenticator.touches).toEqual([]);
 });
 
 /** 패스키를 만들 수 없는 휴대폰 */
@@ -715,7 +818,7 @@ test('설정에서 저장된 사이트를 하나 지우면 그 사이트만, 모
   // 마지막 사이트를 지워도 패스키 정보는 남아 「모두 지우기」가 보인다.
   await rows.getByRole('button', { name: '지우기' }).click();
   await expect(rows).toHaveText('저장된 사이트 없음');
-  expect((await storedOn(phone)).passkey).toBe('id');
+  expect((await storedOn(phone)).passkey).toBe('id,keys');
   const clear = phone.getByRole('button', { name: '모두 지우기' });
   await clear.click();
   await expect(clear).toBeHidden();
@@ -837,7 +940,7 @@ test('휴대폰 시계만 어긋난 401 에는 저장값이 남는다', async ({
 
   await expect(phone.getByText('등록되지 않은 기기')).toBeVisible();
   expect(await savedOrigins(phone)).toEqual([new URL(url).origin]);
-  expect((await storedOn(phone)).passkey).toBe('id');
+  expect((await storedOn(phone)).passkey).toBe('id,keys');
   await phone.reload();
   await expect(phone.getByText('대기 중인 요청이 없습니다')).toBeVisible();
 });

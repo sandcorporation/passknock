@@ -1,6 +1,14 @@
-// 휴대폰에만 두는 저장값. 패스키 PRF 로 만든 키로 암호화한다. 키와 원문은 디스크에 쓰지 않고 서버는 모른다.
-// 기기 키의 DB(`passknock`)는 건드리지 않는다.
-import { canonical, fromUtf8, utf8, type Bytes } from '@passknock/protocol';
+// 휴대폰에만 두는 저장값. 저장은 공개키로 봉하고, 개인키는 패스키 PRF 로 만든 키로만 연다.
+// 개인키 원문, PRF 결과, 아이디·비밀번호는 디스크에 쓰지 않고 서버는 모른다. 기기 키의 DB(`passknock`)는 건드리지 않는다.
+import {
+  canonical,
+  fromUtf8,
+  generateEphemeralKey,
+  sharedSecret,
+  toBase64Url,
+  utf8,
+  type Bytes,
+} from '@passknock/protocol';
 
 /** 저장값을 쓸 수 있는 곳. 서명을 확인한 묶음의 출처와 보내는 곳이다. */
 export interface Site {
@@ -15,12 +23,25 @@ export interface Account {
 
 /** 한 줄. 출처가 열쇠라 사이트마다 계정 하나다. */
 export interface SavedRow extends Site {
+  /** 이 줄을 봉할 때 쓰고 버린 키의 공개 점 */
+  ephemeralKey: string;
   iv: Bytes;
   ciphertext: ArrayBuffer;
 }
 
-/** 패스키의 자격 증명 id, 또는 만들어 보니 PRF 가 안 되더라는 판정 */
-export type Passkey = { id: Bytes } | { unsupported: true };
+/** 저장값의 키 쌍. 개인키는 PRF 바탕 키로 감싼 것만 둔다. */
+export interface SavedKeys {
+  /** base64url 로 적은 P-256 공개 점 */
+  publicKey: string;
+  iv: Bytes;
+  wrapped: ArrayBuffer;
+}
+
+/** 패스키의 자격 증명 id 와 키 쌍, 또는 만들어 보니 PRF 가 안 되더라는 판정 */
+export type Passkey = { id: Bytes; keys?: SavedKeys } | { unsupported: true };
+
+export const keysOf = (passkey: Passkey | undefined): SavedKeys | undefined =>
+  passkey && 'id' in passkey ? passkey.keys : undefined;
 
 export interface SavedStore {
   row(origin: string): Promise<SavedRow | undefined>;
@@ -28,8 +49,9 @@ export interface SavedStore {
   put(row: SavedRow): Promise<void>;
   remove(origin: string): Promise<void>;
   passkey(): Promise<Passkey | undefined>;
-  setPasskey(passkey: Passkey): Promise<void>;
-  /** 저장값, 패스키 정보, PRF 판정을 모두 지워 처음 상태로 만든다. */
+  /** 지금 적힌 것을 보고 새로 적는다. 읽기와 쓰기는 한 트랜잭션이고, `change` 가 undefined 를 주면 그대로 둔다. */
+  changePasskey(change: (current: Passkey | undefined) => Passkey | undefined): Promise<void>;
+  /** 저장값, 패스키 정보, 키 쌍, PRF 판정을 모두 지워 처음 상태로 만든다. */
   clear(): Promise<void>;
 }
 
@@ -69,53 +91,118 @@ async function baseKey(prf: BufferSource): Promise<CryptoKey> {
 export async function unlock(
   { store, passkeys, deviceId }: Vault,
   known: { id: Bytes } | undefined,
-): Promise<CryptoKey | undefined> {
+): Promise<{ id: Bytes; base: CryptoKey } | undefined> {
   try {
     let id = known?.id;
     let prf: BufferSource | undefined;
     if (!id) {
       const made = await passkeys.create(utf8(deviceId), PRF_SALT);
-      if (!made.enabled) {
-        await store.setPasskey({ unsupported: true });
-        return undefined;
-      }
-      await store.setPasskey({ id: made.id });
+      const next: Passkey = made.enabled ? { id: made.id } : { unsupported: true };
+      await store.changePasskey((current) => (keysOf(current) ? undefined : next));
+      if (!made.enabled) return undefined;
       ({ id, prf } = made);
     }
     prf ??= await passkeys.get(id, PRF_SALT);
-    return prf && (await baseKey(prf));
+    return prf && { id, base: await baseKey(prf) };
   } catch {
     return undefined;
   }
 }
 
-/** 사이트마다 다른 AES 키 */
-const siteKey = (base: CryptoKey, origin: string, usage: 'encrypt' | 'decrypt') =>
-  crypto.subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info: canonical('passknock/v1/saved-key', origin) },
-    base,
-    { name: 'AES-GCM', length: 256 },
-    false,
-    [usage],
-  );
+const AGREEMENT = { name: 'ECDH', namedCurve: 'P-256' } as const;
 
-const aad = ({ origin, formOrigin }: Site): Bytes => canonical('passknock/v1/saved', origin, formOrigin);
+const hkdf = (info: Bytes) => ({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(), info });
 
-export async function sealAccount(base: CryptoKey, site: Site, { username, password }: Account): Promise<SavedRow> {
+/** 개인키를 감싸는 키 */
+const wrappingKey = (base: CryptoKey, usage: 'wrapKey' | 'unwrapKey') =>
+  crypto.subtle.deriveKey(hkdf(utf8('passknock/v1/saved-wrap-key')), base, { name: 'AES-GCM', length: 256 }, false, [
+    usage,
+  ]);
+
+/** 감싼 개인키에 공개키를 묶는다. */
+const wrapping = (publicKey: string, iv: Bytes) => ({
+  name: 'AES-GCM',
+  iv,
+  additionalData: canonical('passknock/v1/saved-private', publicKey),
+});
+
+export async function makeKeys(base: CryptoKey): Promise<SavedKeys> {
+  // 감싸려면 추출할 수 있는 키여야 한다. 원문은 꺼내지 않고 감싼 뒤 버린다.
+  const pair = await crypto.subtle.generateKey(AGREEMENT, true, ['deriveBits']);
+  const publicKey = toBase64Url(await crypto.subtle.exportKey('raw', pair.publicKey));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await wrappingKey(base, 'wrapKey');
+  const wrapped = await crypto.subtle.wrapKey('pkcs8', pair.privateKey, key, wrapping(publicKey, iv));
+  return { publicKey, iv, wrapped };
+}
+
+/** 추출할 수 없는 개인키를 준다. 바꿔 넣은 공개키나 감싼 개인키면 던진다. */
+export async function openKeys(base: CryptoKey, { publicKey, iv, wrapped }: SavedKeys): Promise<CryptoKey> {
+  const key = await wrappingKey(base, 'unwrapKey');
+  return crypto.subtle.unwrapKey('pkcs8', wrapped, key, wrapping(publicKey, iv), AGREEMENT, false, ['deriveBits']);
+}
+
+/**
+ * 공개키가 없으면 지문을 묻고 키 쌍을 만들어 둔다. 있거나 PRF 불가인 휴대폰에는 아무것도 묻지 않는다.
+ * 취소하거나 막히면 키 쌍 없이 돌아온다. 던지지 않는다.
+ */
+export async function ensureKeys(vault: Vault): Promise<void> {
+  const { store } = vault;
+  try {
+    const passkey = await store.passkey();
+    if (passkey && ('unsupported' in passkey || passkey.keys)) return;
+    const opened = await unlock(vault, passkey);
+    if (!opened) return;
+    const { id, base } = opened;
+    const keys = await makeKeys(base);
+    // 그 사이 다른 창이 키 쌍을 두었거나, 패스키를 바꿨거나, 지웠으면 두지 않는다.
+    await store.changePasskey((current) =>
+      current && 'id' in current && !current.keys && toBase64Url(current.id) === toBase64Url(id)
+        ? { id, keys }
+        : undefined,
+    );
+  } catch {
+    // 저장만 못 한다.
+  }
+}
+
+/** 한 줄의 AES 키. 저장할 때는 임시 개인키와 저장 공개키, 풀 때는 저장 개인키와 임시 공개키로 만든다. */
+async function rowKey(
+  privateKey: CryptoKey,
+  peerPublicKey: string,
+  { origin, formOrigin }: Site,
+  usage: 'encrypt' | 'decrypt',
+) {
+  const secret = await crypto.subtle.importKey('raw', await sharedSecret(privateKey, peerPublicKey), 'HKDF', false, [
+    'deriveKey',
+  ]);
+  const info = canonical('passknock/v1/saved-row-key', origin, formOrigin);
+  return crypto.subtle.deriveKey(hkdf(info), secret, { name: 'AES-GCM', length: 256 }, false, [usage]);
+}
+
+const aad = ({ origin, formOrigin }: Site): Bytes => canonical('passknock/v1/saved-row', origin, formOrigin);
+
+/** 공개키만으로 봉한다. 지문을 묻지 않는다. */
+export async function sealAccount(publicKey: string, site: Site, { username, password }: Account): Promise<SavedRow> {
+  const ephemeral = await generateEphemeralKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const ciphertext = await crypto.subtle.encrypt(
     { name: 'AES-GCM', iv, additionalData: aad(site) },
-    await siteKey(base, site.origin, 'encrypt'),
+    await rowKey(ephemeral.privateKey, publicKey, site, 'encrypt'),
     utf8(JSON.stringify([username, password])),
   );
-  return { origin: site.origin, formOrigin: site.formOrigin, iv, ciphertext };
+  return { origin: site.origin, formOrigin: site.formOrigin, ephemeralKey: ephemeral.publicKey, iv, ciphertext };
 }
 
 /** `site` 는 저장된 줄이 아니라 서명을 확인한 묶음의 것이다. 옮겨 놓은 암호문은 풀리지 않고 던진다. */
-export async function openAccount(base: CryptoKey, site: Site, { iv, ciphertext }: SavedRow): Promise<Account> {
+export async function openAccount(
+  privateKey: CryptoKey,
+  site: Site,
+  { ephemeralKey, iv, ciphertext }: SavedRow,
+): Promise<Account> {
   const plain = await crypto.subtle.decrypt(
     { name: 'AES-GCM', iv, additionalData: aad(site) },
-    await siteKey(base, site.origin, 'decrypt'),
+    await rowKey(privateKey, ephemeralKey, site, 'decrypt'),
     ciphertext,
   );
   const [username, password] = JSON.parse(fromUtf8(plain)) as [string, string];
@@ -126,10 +213,12 @@ const SITES = 'sites';
 const PASSKEY = 'passkey';
 
 function openDatabase(): Promise<IDBDatabase> {
-  const request = indexedDB.open('passknock-saved', 1);
-  request.onupgradeneeded = () => {
+  const request = indexedDB.open('passknock-saved', 2);
+  request.onupgradeneeded = ({ oldVersion }) => {
+    // 앞 판의 줄은 풀 수 없어 버린다. 패스키 id 와 PRF 판정은 남긴다.
+    if (oldVersion > 0) request.result.deleteObjectStore(SITES);
+    else request.result.createObjectStore(PASSKEY);
     request.result.createObjectStore(SITES, { keyPath: 'origin' });
-    request.result.createObjectStore(PASSKEY);
   };
   return new Promise((resolve, reject) => {
     request.onsuccess = () => resolve(request.result);
@@ -170,8 +259,16 @@ export const savedStore: SavedStore = {
   },
   remove: (origin) => transact([SITES], 'readwrite', (s) => s(SITES).delete(origin)),
   passkey: () => transact([PASSKEY], 'readonly', (s) => s(PASSKEY).get('self') as IDBRequest<Passkey | undefined>),
-  setPasskey: async (passkey) => {
-    await transact([PASSKEY], 'readwrite', (s) => s(PASSKEY).put(passkey, 'self'));
+  changePasskey: async (change) => {
+    await transact([PASSKEY], 'readwrite', (s) => {
+      const store = s(PASSKEY);
+      const read = store.get('self') as IDBRequest<Passkey | undefined>;
+      read.onsuccess = () => {
+        const next = change(read.result);
+        if (next) store.put(next, 'self');
+      };
+      return read;
+    });
   },
   clear: () =>
     transact([SITES, PASSKEY], 'readwrite', (s) => {

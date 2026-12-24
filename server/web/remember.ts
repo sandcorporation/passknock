@@ -1,11 +1,14 @@
-// 요청 하나 동안의 저장·승인 판단. 바탕 키와 푼 값은 여기(메모리)에만 있고 요청이 끝나면 버린다.
+// 요청 하나 동안의 저장·승인 판단. 푼 개인키와 값은 여기(메모리)에만 있고 요청이 끝나면 버린다.
 import type { Bytes, FieldKind, FieldValues, LoginStatus, RequestBundle } from '@passknock/protocol';
 import {
+  ensureKeys,
+  keysOf,
   openAccount,
+  openKeys,
   sealAccount,
   unlock,
   type Account,
-  type Passkey,
+  type SavedKeys,
   type SavedRow,
   type SavedStore,
   type Site,
@@ -39,8 +42,10 @@ const pick = (account: Partial<Account>, kinds: FieldKind[]): FieldValues =>
 
 export function createRemember(vault: Vault) {
   const { store, passkeys } = vault;
-  /** 지문을 댄 뒤의 바탕 키. AES 키는 쓰는 순간의 출처로 만든다. */
+  /** 지문을 대고 푼 개인키. 이 요청의 승인에만 쓴다. */
   let key: CryptoKey | undefined;
+  /** 「모두 지우기」를 누른 횟수. 누르기 전에 띄운 지문 창의 결과는 적지 않는다. */
+  let erased = 0;
   /** 「저장된 계정으로 로그인」을 누른 화면 */
   let approved: Site | undefined;
   /** 이 요청에서 푼 저장값. 거절된 뒤에는 아이디만 남는다. */
@@ -55,23 +60,36 @@ export function createRemember(vault: Vault) {
   let over = false;
   /** 쓰고 있는 저장. 저장하려던 것을 쓰지 못했으면 참이다. 지우는 쪽이 기다린다. */
   let missed = Promise.resolve(false);
-  let screen: { site: Site; kinds: FieldKind[]; passkey?: { id: Bytes }; row?: SavedRow } | undefined;
+  /** `saved` 는 이 화면에 쓸 저장값과 그것을 여는 데 드는 것 */
+  let screen: { site: Site; kinds: FieldKind[]; saved?: { id: Bytes; keys: SavedKeys; row: SavedRow } } | undefined;
 
   const usernameAt = (site: Site): string | undefined =>
     username && same(username.site, site) ? username.value : same(unlocked, site) ? unlocked?.username : undefined;
 
   /** 지문은 요청에 한 번만 묻는다. 늦게 온 결과는 들지 않는다. */
-  async function hold(): Promise<CryptoKey | undefined> {
+  async function privateKey({ id, keys }: { id: Bytes; keys: SavedKeys }): Promise<CryptoKey | undefined> {
     if (key) return key;
-    // 끝난 요청은 지문을 묻지 않고, 늦게 만든 패스키도 적지 않는다.
+    // 끝난 요청은 지문을 묻지 않는다.
     if (over) return undefined;
-    const setPasskey = async (passkey: Passkey) => {
-      if (!over) await store.setPasskey(passkey);
-    };
-    const held = await unlock({ ...vault, store: { ...store, setPasskey } }, screen?.passkey);
-    if (over) return undefined;
+    const before = erased;
+    const opened = await unlock(vault, { id });
+    const held = opened && (await openKeys(opened.base, keys).catch(() => undefined));
+    if (over || erased !== before) return undefined;
     key = held;
     return key;
+  }
+
+  /**
+   * 「이 휴대폰에 저장」을 켜고 낼 때. 공개키가 없는 휴대폰만 지문을 묻고 키 쌍을 만든다.
+   * 사용자가 누른 자리에서 바로 부른다.
+   */
+  async function hold(): Promise<void> {
+    if (over) return;
+    const before = erased;
+    // 끝났거나 모두 지운 뒤에 늦게 만든 패스키와 키 쌍은 적지 않는다.
+    const changePasskey: SavedStore['changePasskey'] = (change) =>
+      store.changePasskey((current) => (over || erased !== before ? undefined : change(current)));
+    await ensureKeys({ ...vault, store: { ...store, changePasskey } });
   }
 
   async function offer(bundle: RequestBundle): Promise<Offer> {
@@ -87,18 +105,20 @@ export function createRemember(vault: Vault) {
     if (over || !(await passkeys.available())) return NOTHING;
     const passkey = await store.passkey();
     if (passkey && 'unsupported' in passkey) return NOTHING;
-    const usable = passkey !== undefined && !refused && !kinds.includes('code');
+    const keys = keysOf(passkey);
+    const usable = keys && !refused && !kinds.includes('code');
     const row = usable ? await store.row(bundle.origin) : undefined;
     // 읽는 사이에 끝났으면 화면을 들지 않는다.
     if (over) return NOTHING;
-    screen = { site, kinds, ...(passkey && { passkey }), ...(row?.formOrigin === bundle.formOrigin && { row }) };
+    const saved = keys && row?.formOrigin === bundle.formOrigin ? { id: passkey!.id, keys, row } : undefined;
+    screen = { site, kinds, ...(saved && { saved }) };
 
     const asksPassword = kinds.includes('password');
     const resumable =
-      screen.row && unlocked && same(approved, site) && same(unlocked, site) && !(asksPassword && sentPassword);
+      screen.saved && unlocked && same(approved, site) && same(unlocked, site) && !(asksPassword && sentPassword);
     const savable = asksPassword && (kinds.includes('username') || usernameAt(site) !== undefined);
     return {
-      saved: screen.row !== undefined,
+      saved: screen.saved !== undefined,
       ...(resumable && { resume: pick(unlocked!, kinds) }),
       ...(savable && { keep: checked }),
       hide: true,
@@ -108,12 +128,13 @@ export function createRemember(vault: Vault) {
   /** 「저장된 계정으로 로그인」. 지문을 묻고 푼다. 취소하거나 못 풀면 undefined. */
   async function approve(): Promise<FieldValues | undefined> {
     const at = screen;
-    if (!at?.row) return undefined;
-    const held = await hold();
+    const saved = at?.saved;
+    if (!saved) return undefined;
+    const held = await privateKey(saved);
     if (!held) return undefined;
-    const account = await openAccount(held, at.site, at.row).catch(() => undefined);
-    // 그 사이 끝났거나 화면이 바뀌었으면 승인으로 치지 않는다.
-    if (!account || over || screen !== at) return undefined;
+    const account = await openAccount(held, at.site, saved.row).catch(() => undefined);
+    // 그 사이 끝났거나, 화면이 바뀌었거나, 지웠으면 승인으로 치지 않는다.
+    if (!account || over || screen !== at || !at.saved) return undefined;
     approved = at.site;
     unlocked = { ...at.site, ...account };
     return pick(account, at.kinds);
@@ -135,10 +156,12 @@ export function createRemember(vault: Vault) {
     } else password = typed && wanted ? { site } : undefined;
   }
 
-  /** 쓰지 못하면 참. 저장하지 못해도 로그인은 됐다. */
-  async function save(held: CryptoKey, site: Site, account: Account): Promise<boolean> {
+  /** 쓰지 못하면 참. 저장하지 못해도 로그인은 됐다. 남아 있는 공개키로 봉한다. */
+  async function save(site: Site, account: Account): Promise<boolean> {
     try {
-      await store.put(await sealAccount(held, site, account));
+      const keys = keysOf(await store.passkey());
+      if (!keys) return true;
+      await store.put(await sealAccount(keys.publicKey, site, account));
       return false;
     } catch {
       return true;
@@ -153,14 +176,13 @@ export function createRemember(vault: Vault) {
   function end(status?: LoginStatus): Promise<boolean> {
     if (over) return missed;
     over = true;
-    const held = key;
     const last = password;
     const name = last && usernameAt(last.site);
     key = approved = unlocked = username = password = wanted = screen = undefined;
     if (status === 'submitted' && last) {
       missed =
-        held && name !== undefined && last.value !== undefined
-          ? save(held, last.site, { username: name, password: last.value })
+        name !== undefined && last.value !== undefined
+          ? save(last.site, { username: name, password: last.value })
           : Promise.resolve(true);
     }
     return missed;
@@ -175,15 +197,15 @@ export function createRemember(vault: Vault) {
     if (gone(password?.site)) password = undefined;
     if (gone(wanted)) wanted = undefined;
     if (gone(unlocked)) approved = unlocked = undefined;
-    if (screen && gone(screen.site)) delete screen.row;
+    if (screen && gone(screen.site)) delete screen.saved;
     if (origin === undefined) {
       key = undefined;
-      delete screen?.passkey;
+      erased++;
     }
     return missed;
   }
 
-  return { offer, approve, hold: async () => void (await hold()), sent, end, forget };
+  return { offer, approve, hold, sent, end, forget };
 }
 
 export type Remember = ReturnType<typeof createRemember>;
