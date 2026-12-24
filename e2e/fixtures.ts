@@ -77,6 +77,29 @@ export async function createToken(phone: Page, name: string): Promise<string> {
   return token;
 }
 
+/**
+ * 확장이 다시 붙기 전에 두는 간격(0.5초부터 두 배)의 타이머를 붙잡아 둔다. 20초 신호와 긴 타이머는 그대로다.
+ * 돌려준 함수는 원래대로 되돌리고, 붙잡은 다시 붙기를 바로 부른다. 서버가 뜬 뒤에 한 번만 붙어
+ * 실패가 쌓인 웹소켓을 크롬이 늦추지 않는다.
+ */
+async function holdReconnect(extension: Worker): Promise<() => Promise<void>> {
+  await extension.evaluate(() => {
+    const real = globalThis.setTimeout;
+    const held = new Promise<() => void>((resolve) => {
+      const holding = (run: () => void, ms = 0) => (ms >= 500 && ms < 20_000 ? void resolve(run) : real(run, ms));
+      Object.assign(globalThis, { setTimeout: holding });
+    });
+    Object.assign(globalThis, {
+      releaseReconnect: async () => {
+        const run = await held;
+        globalThis.setTimeout = real;
+        run();
+      },
+    });
+  });
+  return () => extension.evaluate(() => (globalThis as unknown as { releaseReconnect(): Promise<void> }).releaseReconnect());
+}
+
 /** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 짝짓기는 화면으로 한다. */
 async function withRig(use: (rig: Rig) => Promise<void>): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
@@ -135,8 +158,10 @@ async function withRig(use: (rig: Rig) => Promise<void>): Promise<void> {
     },
     async restart() {
       const from = server.logs.length;
+      const reconnect = await holdReconnect(extension);
       await server.restart();
       opened = 0;
+      await reconnect();
       await server.logged(connected, from);
     },
     opened: () => opened,
