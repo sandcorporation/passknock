@@ -12,6 +12,8 @@ export const HOURLY_LIMIT = 10;
 const HOUR_MS = 60 * 60_000;
 /** 끊긴 확장이 임시 키를 든 채 돌아오기를 기다리는 시간. 확장의 재연결 간격보다 길다. */
 export const RECONNECT_GRACE_MS = 60_000;
+/** 교체를 앞두고 새 요청을 받지 않는 시간. 당긴 이미지로 컨테이너를 바꾸는 시간(수 초)보다 넉넉하다. */
+export const PAUSE_MS = 60_000;
 
 /** 요청 수명이 확장 쪽에 바라는 것. ExtensionLink 가 채운다. */
 export interface ExtensionGateway {
@@ -76,6 +78,8 @@ export class LoginRequests {
   readonly #cooldowns = new Map<string, number>();
   /** 지난 한 시간에 확장으로 보낸 요청의 시각 */
   #opened: number[] = [];
+  /** 새 요청을 다시 받는 시각 */
+  #pausedUntil = 0;
   /** 끊긴 확장 → 기다리기를 푸는 함수 */
   readonly #graces = new Map<string, () => void>();
   readonly #clock: Clock;
@@ -110,7 +114,7 @@ export class LoginRequests {
       cancelTimer: () => {},
     };
     const extensionId = this.#gateway.connected(pc);
-    const busy = [...this.#requests.values()].some((r) => !isFinal(r.status));
+    const busy = this.#open();
     this.#requests.set(request.id, request);
     request.cancelTimer = this.#clock.after(REQUEST_TTL_MS, () => this.#end(request, 'expired'));
 
@@ -126,6 +130,20 @@ export class LoginRequests {
       this.#opened.push(this.#clock.now());
     } else this.#end(request, 'pc_offline');
     return state(request);
+  }
+
+  /**
+   * 열린 요청이 없으면 참이고, 지금부터 `PAUSE_MS` 동안 `paused` 다. 확인과 교체 사이에 새 요청이 끼지 않게 한다.
+   * `create` 를 부르는 쪽이 `paused` 를 먼저 본다.
+   */
+  pause(): boolean {
+    if (this.#open()) return false;
+    this.#pausedUntil = this.#clock.now() + PAUSE_MS;
+    return true;
+  }
+
+  get paused(): boolean {
+    return this.#clock.now() < this.#pausedUntil;
   }
 
   /** 요청을 만든 에이전트만 본다. */
@@ -305,6 +323,10 @@ export class LoginRequests {
     request.moved ||= moved;
     request.signed = signed;
     request.answered = false;
+  }
+
+  #open(): boolean {
+    return [...this.#requests.values()].some((r) => !isFinal(r.status));
   }
 
   #activeOf(extensionId: string): LoginRequest[] {

@@ -19,6 +19,10 @@ function result(state: LoginState | undefined) {
 }
 
 const REVOKED = { isError: true, content: [{ type: 'text' as const, text: 'revoked token' }] };
+const UPDATING = {
+  isError: true,
+  content: [{ type: 'text' as const, text: 'The server is updating. Nothing was opened; call request_login again in a minute.' }],
+};
 
 const OUTCOME =
   '"submitted" does not mean the login succeeded: reload your own tab and check. ' +
@@ -40,7 +44,10 @@ function mcpServer(agentId: string, db: Database, requests: LoginRequests): McpS
       description: `Ask the user to sign in to a site from their phone. Returns a request id right away; then call wait_login. Never ask the user for the password in chat. "pc" picks a PC by its extension device id. ${OUTCOME}`,
       inputSchema: { url: z.url({ protocol: /^https?$/ }), pc: z.string().optional() },
     },
-    ({ url, pc }) => (revoked() ? REVOKED : result(requests.create(agentId, url, pc))),
+    ({ url, pc }) => {
+      if (revoked()) return REVOKED;
+      return requests.paused ? UPDATING : result(requests.create(agentId, url, pc));
+    },
   );
   server.registerTool(
     'wait_login',

@@ -7,7 +7,11 @@ const names = (text: string, pattern: RegExp) => new Set([...text.matchAll(patte
 const NAME = /(PASSKNOCK_[A-Z_]+)/g;
 
 const code = names(
-  [...readdirSync(new URL('server/src/', root)).map((file) => `server/src/${file}`), 'docker-compose.yml']
+  [
+    ...readdirSync(new URL('server/src/', root)).map((file) => `server/src/${file}`),
+    'docker-compose.yml',
+    'docker-compose.auto-update.yml',
+  ]
     .map(read)
     .join('\n'),
   NAME,

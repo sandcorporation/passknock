@@ -1,0 +1,13 @@
+# 새 이미지가 나오면 passknock 만 스스로 바꿀 때 겹친다. `.env` 의 COMPOSE_FILE 에 이 파일을 더한다.
+# updater 는 도커 소켓을 쓴다. 이 컨테이너와 이 폴더의 파일을 다루는 것은 호스트 관리자 권한과 같다.
+services:
+  updater:
+    image: docker:29.10.2-cli@sha256:cc8dfc3346c62e18fef4a763004e6a4a09edbe23c2796b5a531bc416fea27439
+    restart: unless-stopped
+    network_mode: none
+    entrypoint: ["/bin/sh", "/project/auto-update/updater.sh"]
+    environment:
+      PASSKNOCK_UPDATE_INTERVAL: ${PASSKNOCK_UPDATE_INTERVAL:-300}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - .:/project:ro
