@@ -72,10 +72,20 @@ export interface Visit {
   path: string;
 }
 
+/** 사이트가 받아 주는 값 */
+export type Account = typeof MARK;
+
 export interface FlowState {
   sessions: Set<string>;
+  /** 등록 도메인 → 그 호스트에서 받는 값. 없으면 `MARK` 다. */
+  accounts: Map<string, Account>;
   /** 받은 POST. 값은 담지 않는다. */
   posts: Visit[];
+}
+
+export function accountFor(state: FlowState, req: IncomingMessage): Account {
+  const { hostname } = new URL(`http://${req.headers.host}`);
+  return state.accounts.get(hostname.split('.').slice(-2).join('.')) ?? MARK;
 }
 
 async function readForm(req: IncomingMessage): Promise<URLSearchParams> {
@@ -104,7 +114,8 @@ export async function handleFlows(state: FlowState, req: IncomingMessage, res: S
   };
   const post = req.method === 'POST' ? await readForm(req) : undefined;
   if (post) state.posts.push({ host: req.headers.host ?? '', path: url.pathname });
-  const is = (name: keyof typeof MARK) => post?.get(name) === MARK[name];
+  const account = accountFor(state, req);
+  const is = (name: keyof Account) => post?.get(name) === account[name];
 
   switch (url.pathname) {
     // 아이디 먼저 → 비밀번호 → 여섯 칸 인증번호. 틀리면 인증번호는 다시 묻고 나머지는 처음으로 간다.
@@ -119,7 +130,7 @@ export async function handleFlows(state: FlowState, req: IncomingMessage, res: S
     case '/b/code': {
       if (!post) return html(form('/b/code', BOXES, '<button>확인</button>'));
       const code = [0, 1, 2, 3, 4, 5].map((i) => post.get(`d${i}`)).join('');
-      if (jar.get('step') !== 'password' || code !== MARK.code) return redirect('/b/code');
+      if (jar.get('step') !== 'password' || code !== account.code) return redirect('/b/code');
       return redirect('/b/', `sb=${session()}`);
     }
 
@@ -129,7 +140,7 @@ export async function handleFlows(state: FlowState, req: IncomingMessage, res: S
       res.writeHead(is('username') && is('password') ? 200 : 401).end();
       return true;
     case '/c/api/code':
-      res.writeHead(post?.get('otp') === MARK.code ? 200 : 401).end();
+      res.writeHead(post?.get('otp') === account.code ? 200 : 401).end();
       return true;
 
     // 비밀번호를 낸 뒤(`only` 가 있으면 아이디만 낸 뒤) 다른 출처(`to`)가 비밀번호를 묻는다.

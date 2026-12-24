@@ -2,7 +2,7 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { handleFlows, MARK, page, WELCOME, type FlowState, type Visit } from './flows.ts';
+import { accountFor, handleFlows, MARK, page, WELCOME, type Account, type FlowState, type Visit } from './flows.ts';
 
 export { MARK };
 
@@ -20,9 +20,11 @@ async function handle(state: FlowState, req: IncomingMessage, res: ServerRespons
   if (req.method === 'POST' && req.url === '/a/login') {
     let body = '';
     for await (const chunk of req as AsyncIterable<Buffer>) body += chunk.toString();
+    state.posts.push({ host: req.headers.host ?? '', path: req.url });
     const form = new URLSearchParams(body);
+    const account = accountFor(state, req);
     const headers: Record<string, string> = { location: '/a/' };
-    if (form.get('username') === MARK.username && form.get('password') === MARK.password) {
+    if (form.get('username') === account.username && form.get('password') === account.password) {
       const id = randomUUID();
       sessions.add(id);
       headers['set-cookie'] = `sa=${id}; Path=/; HttpOnly; SameSite=Lax`;
@@ -44,17 +46,20 @@ export interface Site {
   origin(host: string): string;
   /** 사이트가 받은 POST. 값은 담지 않는다. */
   posts: Visit[];
+  /** 등록 도메인마다 다른 값을 받게 한다. */
+  accounts: Map<string, Account>;
   close(): Promise<void>;
 }
 
 export async function startSite(): Promise<Site> {
-  const state: FlowState = { sessions: new Set(), posts: [] };
+  const state: FlowState = { sessions: new Set(), accounts: new Map(), posts: [] };
   const server = createServer((req, res) => {
     handle(state, req, res).catch(() => res.destroy());
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
     posts: state.posts,
+    accounts: state.accounts,
     origin: (host) => new URL(`http://${host}:${(server.address() as AddressInfo).port}`).origin,
     close: () =>
       new Promise((resolve) => {

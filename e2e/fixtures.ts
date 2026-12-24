@@ -30,6 +30,8 @@ interface Rig {
   installCode: string;
   /** 첫 휴대폰 화면에서 만든 에이전트 토큰 */
   token: string;
+  /** MCP 서버가 에이전트에게 준 응답 원문 */
+  transcript: string[];
   /** 확장이 올라간 브라우저. 여기에 연 탭이 AI 탭이다. */
   context: BrowserContext;
   /** 확장의 서비스 워커 */
@@ -51,10 +53,15 @@ export interface Stack extends Rig {
   address(subdomain?: string): { url: string; host: string; domain: string };
 }
 
-export async function connectAgent(serverUrl: string, token: string) {
+export async function connectAgent(serverUrl: string, token: string, transcript?: string[]) {
   const client = new Client({ name: 'e2e', version: '0' });
   const transport = new StreamableHTTPClientTransport(new URL('/mcp', serverUrl), {
     requestInit: { headers: { authorization: `Bearer ${token}` } },
+    fetch: async (input, init) => {
+      const response = await fetch(input, init);
+      transcript?.push(`${JSON.stringify([...response.headers])}\n${await response.clone().text()}`);
+      return response;
+    },
   });
   await client.connect(transport);
   return client;
@@ -105,7 +112,8 @@ async function withRig(use: (rig: Rig) => Promise<void>): Promise<void> {
   await server.logged(connected);
 
   const token = await createToken(phone, 'e2e-agent');
-  const agent = await connectAgent(server.url, token);
+  const transcript: string[] = [];
+  const agent = await connectAgent(server.url, token, transcript);
   let opened = 0;
   await use({
     server,
@@ -113,6 +121,7 @@ async function withRig(use: (rig: Rig) => Promise<void>): Promise<void> {
     databasePath,
     installCode,
     token,
+    transcript,
     context,
     extension,
     phone,

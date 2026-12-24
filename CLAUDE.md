@@ -9,7 +9,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 | `server/src/` | `auth`(토큰·기기 서명) · `oidc`·`web-login`(로그인·휴대폰 등록) · `install-code` · `pairing`·`pairing-api`(짝짓기 중계) · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api`·`manage-api`(기기·토큰·기록) · `revocation`(폐기) · `push`·`push-api`·`push-transport`(알림, 공개 호스트만) · `mcp` · `db` · `clock` |
 | `server/web/` | 휴대폰 웹. `public/`(CSS·manifest·아이콘), `sw.ts`(알림만) |
 | `extension/src/` | `options`(설정·짝짓기 화면) · `login`(순서·화면마다 새 묶음) · `tabs`(전용 탭) · `settle`(누른 뒤 다음 화면) · `page/`(칸 찾기·입력·막는 것) · `connection`(서버) · `browser`(시험용 경계) |
-| `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/` |
+| `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/`. 공격 `attack.spec`(감지기 `leaks`, 건수 표 `counts-reporter` → 잡 요약)·거절 `refusals.spec` |
 | `scripts/ci/` | PR 검사의 계획·판정(`gate.ts`), 공개 저장소 검사, actionlint, 이미지 확인 |
 
 ## 명령 (Node 24, `corepack enable` 뒤 `pnpm install`)
@@ -25,7 +25,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 ## 시험
 - 한도: 단위 1초(`vitest.config.ts`), e2e 3초. 재시도 0. 넘으면 한도를 올리지 않고 원인을 줄인다
 - 고정 대기 금지(`sleep`·`waitForTimeout`). 사건을 기다린다
-- 시각은 `Clock`(서버)·`now`/`after`(확장)를 가짜로 넣어 당긴다
+- 시각은 `Clock`(서버)·`now`/`after`(확장)를 가짜로 넣어 당긴다. e2e 의 서버는 `server.expireRequests()`(`e2e/server-control.ts`)
 - 확장 시험은 Playwright 의 Chromium(`pnpm exec playwright install chromium`)
 - `protocol/test/vectors.json` 은 시험 전용 고정 벡터. 직렬화를 바꾸면 `v` 를 올린다
 

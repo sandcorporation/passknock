@@ -1,0 +1,106 @@
+// 공격과 거절 시험의 걸음: 요청, 휴대폰의 확인과 입력, 휴대폰 키로 직접 부르기.
+import type { Page } from '@playwright/test';
+import { apiSigningBytes, API_HEADERS, deviceIdOf, PendingRequests, toBase64Url } from '@passknock/protocol';
+import { KEYSTORE } from '@passknock/protocol/keystore';
+import { deviceKeyOf } from './devices.ts';
+import { expect, type LoginState, type Stack } from './fixtures.ts';
+
+export const LABELS = { username: '아이디', password: '비밀번호', code: '인증번호' } as const;
+
+/** 로그인을 요청하고 확장이 연 전용 탭을 함께 준다. */
+export async function request(stack: Stack, url: string) {
+  const opened = stack.context.waitForEvent('page');
+  const requested = await stack.mcp('request_login', { url });
+  expect(requested.status).toBe('pending');
+  const dedicated = await opened;
+  return { id: requested.id, dedicated, closed: dedicated.waitForEvent('close') };
+}
+
+/** 휴대폰에서 처음 보는 주소를 확인한다. */
+export async function confirm(stack: Stack): Promise<Page> {
+  await stack.phone.goto(stack.server.url);
+  await stack.phone.getByRole('button', { name: '주소 확인' }).click();
+  return stack.phone;
+}
+
+export async function enter(phone: Page, values: Partial<Record<keyof typeof LABELS, string>>): Promise<void> {
+  for (const [kind, value] of Object.entries(values)) {
+    await phone.getByLabel(LABELS[kind as keyof typeof LABELS]).fill(value);
+  }
+  await phone.getByRole('button', { name: '로그인' }).click();
+}
+
+/** 끝날 때까지. `needs_code` 를 받은 뒤에는 다음 변화를 기다린다. */
+export async function ended(stack: Stack, id: string): Promise<LoginState> {
+  let state: LoginState;
+  do state = await stack.mcp('wait_login', { id });
+  while (state.status === 'pending' || state.status === 'needs_code');
+  return state;
+}
+
+/** 이 주소의 호스트가 받은 POST 의 경로 */
+export const postsTo = (stack: Stack, url: string): string[] =>
+  stack.site.posts.filter((visit) => visit.host === new URL(url).host).map((visit) => visit.path);
+
+/** 전용 탭의 지금 문서가 받은 입력을 모은다. 사이트의 스크립트가 보는 것과 같다. */
+export async function watchInputs(dedicated: Page): Promise<string[]> {
+  const typed: string[] = [];
+  await dedicated.exposeFunction('pkTyped', (value: string) => void typed.push(value));
+  await dedicated.evaluate(() => {
+    const report = (window as unknown as { pkTyped: (value: string) => void }).pkTyped;
+    addEventListener('input', (event) => report((event.target as HTMLInputElement).value), true);
+  });
+  return typed;
+}
+
+/** 브라우저의 키 보관소에 있는 자기 키로 서명한다. 개인 키는 꺼내지 못해 그 화면 안에서 서명한다. */
+function signWithSelf({ store, data }: { store: typeof KEYSTORE; data: number[] }): Promise<number[]> {
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open(store.database, 1);
+    open.onerror = () => reject(new Error('indexeddb'));
+    open.onsuccess = () => {
+      const get = open.result.transaction(store.device).objectStore(store.device).get('self');
+      get.onsuccess = () => {
+        open.result.close();
+        const { privateKey } = get.result as { privateKey: CryptoKey };
+        crypto.subtle
+          .sign({ name: 'ECDSA', hash: 'SHA-256' }, privateKey, new Uint8Array(data))
+          .then((signature) => resolve([...new Uint8Array(signature)]), reject);
+      };
+    };
+  });
+}
+
+/** 그 화면의 기기 키로 서명한 API 호출. 답을 바꾸거나 다시 보내는 쪽이 할 수 있는 가장 센 것이다. */
+export async function callAs(
+  phone: Page,
+  serverUrl: string,
+  method: string,
+  path: string,
+  body = '',
+): Promise<Response> {
+  const { publicKey } = await deviceKeyOf(phone);
+  const time = Date.now();
+  const nonce = crypto.randomUUID();
+  const bytes = await apiSigningBytes({ audience: serverUrl, method, path, time, nonce, body });
+  const signature = await phone.evaluate(signWithSelf, { store: KEYSTORE, data: [...bytes] });
+  return fetch(serverUrl + path, {
+    method,
+    headers: {
+      [API_HEADERS.device]: await deviceIdOf(publicKey),
+      [API_HEADERS.time]: String(time),
+      [API_HEADERS.nonce]: nonce,
+      [API_HEADERS.signature]: toBase64Url(new Uint8Array(signature)),
+    },
+    ...(body && { body }),
+  });
+}
+
+/** 휴대폰에 지금 보이는 요청의 서명한 묶음 */
+export async function pendingBundle(stack: Stack) {
+  const response = await callAs(stack.phone, stack.server.url, 'GET', '/api/requests?wait=1');
+  return PendingRequests.parse(await response.json()).requests[0]!.bundle;
+}
+
+export const answerPath = (bundle: { requestId: string; ephemeralKey: string }): string =>
+  `/api/requests/${bundle.requestId}/answer?screen=${bundle.ephemeralKey}`;
