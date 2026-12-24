@@ -208,7 +208,7 @@ The database and notification keys are in the Compose volume `data` (`/data`). T
 
 ### Automatic updates
 
-With `docker-compose.auto-update.yml`, an `updater` service pulls the image every 5 minutes and replaces the `passknock` service when there is a new one. It waits while a login request is open. Only the image is updated; changes to the compose files still take `git pull`.
+With `docker-compose.auto-update.yml`, an `updater` service pulls the image every 5 minutes and replaces the `passknock` service when there is a new one. It waits while a login request is open. Only the image is updated; changes to the compose files still take `git pull`. An image pinned to a commit hash tag or a digest in `PASSKNOCK_IMAGE` never changes, so it is not updated: leave `PASSKNOCK_IMAGE` empty or use the `latest` tag.
 
 To turn it on, add the file to `COMPOSE_FILE` in `.env`. With Tailscale, append it to the line that is already there.
 
