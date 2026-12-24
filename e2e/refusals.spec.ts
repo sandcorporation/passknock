@@ -1,4 +1,4 @@
-// 명세 「시험」의 거절. 실제로 짝지은 기기와 띄운 서버로, 거절된 뒤 사이트에 값이 들어가지 않는 데까지 본다.
+// 명세 「시험」의 거절. 실제로 페어링한 기기와 띄운 서버로, 거절된 뒤 사이트에 값이 들어가지 않는 데까지 본다.
 // 서버의 403·401·409 만 보는 시험은 server/test 에, 서명·암호문 검사는 protocol/test 에 있다.
 import { deviceCall, deviceIdOf, DeviceList, generateSigningKey, sealAnswer } from '@passknock/protocol';
 import { deviceKeyOf } from './devices.ts';

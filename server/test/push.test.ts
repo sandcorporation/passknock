@@ -108,7 +108,7 @@ describe('로그인 요청 알림', () => {
     expect(service.received).toHaveLength(0);
   });
 
-  it('서명 없이 시작하는 짝짓기 요청에는 보내지 않는다', async () => {
+  it('서명 없이 시작하는 페어링 요청에는 보내지 않는다', async () => {
     await subscribe(subscriber());
     const response = await fetch(`http://${server.base}/pair`, {
       method: 'POST',

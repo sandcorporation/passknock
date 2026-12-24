@@ -130,14 +130,14 @@ test('설정 화면에서 알림을 켜고 끄며, 켤 수 없으면 까닭을 �
   await fits(phone);
 });
 
-test('확장 설정 화면과 짝짓기 승인 화면은 확인 번호를 가장 크게 보인다', async ({ stack }) => {
+test('확장 설정 화면과 페어링 승인 화면은 확인 번호를 가장 크게 보인다', async ({ stack }) => {
   const { context, extension, phone, server } = stack;
   await phone.setViewportSize(SIZE);
   await phone.goto(server.url);
   const settings = await context.newPage();
   await settings.setViewportSize(SIZE);
   await openSettings(extension, settings);
-  await expect(settings.getByText(`짝지음: ${server.url}`)).toBeVisible();
+  await expect(settings.getByText(`페어링됨: ${server.url}`)).toBeVisible();
   await fits(settings);
   await startPairing(settings, server.url);
 
@@ -149,7 +149,7 @@ test('확장 설정 화면과 짝짓기 승인 화면은 확인 번호를 가장
     await expect(page.locator('.code')).toHaveCSS('font-size', '44px');
     await fits(page);
   }
-  // 승인하지 않아 앞의 짝짓기가 그대로 남는다.
+  // 승인하지 않아 앞의 페어링이 그대로 남는다.
   await press(phone, '거절');
   await expect(settings.getByText('휴대폰에서 거절했습니다')).toBeVisible();
   await settings.close();

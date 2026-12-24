@@ -1,4 +1,4 @@
-// 짝짓기 중계. 메모리에 하나만 두고, 한도가 지나면 버린다. 값이 옳은지는 양쪽 기기가 판단한다.
+// 페어링 중계. 메모리에 하나만 두고, 한도가 지나면 버린다. 값이 옳은지는 양쪽 기기가 판단한다.
 import { randomBytes } from 'node:crypto';
 import { PAIRING_TTL_MS, type JoinerOpening, type Opening, type PairingState, type Voucher } from '@passknock/protocol';
 import type { Clock } from './clock.ts';
@@ -20,7 +20,7 @@ export class Pairings {
     return this.#revision;
   }
 
-  /** 끝나지 않은 짝짓기가 있으면 새로 열지 않는다. */
+  /** 끝나지 않은 페어링이 있으면 새로 열지 않는다. */
   start(joinerCommitment: string): string | undefined {
     if (this.#current?.state.status === 'open') return undefined;
     this.#drop();
@@ -36,7 +36,7 @@ export class Pairings {
     return pairingId;
   }
 
-  /** 휴대폰에 보일, 가장 최근의 짝짓기 */
+  /** 휴대폰에 보일, 가장 최근의 페어링 */
   current(): PairingState | null {
     return this.#current?.state ?? null;
   }
@@ -45,7 +45,7 @@ export class Pairings {
     return this.#current?.state.pairingId === pairingId ? this.#current.state : undefined;
   }
 
-  /** 먼저 확약한 휴대폰이 이 짝짓기를 맡는다. */
+  /** 먼저 확약한 휴대폰이 이 페어링을 맡는다. */
   commit(pairingId: string, approverId: string, approverCommitment: string): PairingResult {
     return this.#update(pairingId, (state) => !state.approverId, { approverId, approverCommitment });
   }

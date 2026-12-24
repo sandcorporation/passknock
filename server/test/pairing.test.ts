@@ -1,4 +1,4 @@
-// 짝짓기의 바깥 경계: 실제 서버에 새 기기와 승인하는 휴대폰의 순서를 그대로 돌린다.
+// 페어링의 바깥 경계: 실제 서버에 새 기기와 승인하는 휴대폰의 순서를 그대로 돌린다.
 // 서버가 키를 바꿔치기하는 것은 오가는 JSON 을 고치는 중계로 흉내 낸다.
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
@@ -76,7 +76,7 @@ afterEach(async () => {
 
 const after = (ms: number, run: () => void) => time.clock.after(ms, run);
 
-/** 서버가 오가는 짝짓기 상태를 바꾼다. */
+/** 서버가 오가는 페어링 상태를 바꾼다. */
 type Tamper = (pairing: PairingState, to: 'joiner' | 'approver') => PairingState;
 
 function relay(tamper: Tamper = (pairing) => pairing): typeof fetch {
@@ -93,7 +93,7 @@ function relay(tamper: Tamper = (pairing) => pairing): typeof fetch {
 const callAs = (signer: Device, send = relay()) =>
   deviceCall(PUBLIC_URL, signer, { fetch: send, now: () => time.clock.now() });
 
-/** 휴대폰에 보이는 열린 짝짓기 */
+/** 휴대폰에 보이는 열린 페어링 */
 async function offered(call: DeviceCall): Promise<PairingState> {
   let query = '';
   for (;;) {
@@ -103,7 +103,7 @@ async function offered(call: DeviceCall): Promise<PairingState> {
   }
 }
 
-/** 새 기기가 짝짓기를 시작하고, 휴대폰이 「번호 확인」을 누른 상태까지 */
+/** 새 기기가 페어링을 시작하고, 휴대폰이 「번호 확인」을 누른 상태까지 */
 async function begin(joiner: Device, tamper?: Tamper) {
   const send = relay(tamper);
   let answer: (same: boolean) => void = () => {};
@@ -137,7 +137,7 @@ async function approved(joiner: Device) {
 
 const registered = (joiner: Device) => db.device(joiner.deviceId)?.kind;
 
-describe('확인 번호 짝짓기', () => {
+describe('확인 번호 페어링', () => {
   it.each(['extension', 'phone'] as const)('%s 는 두 화면의 번호가 같고 승인하면 등록된다', async (kind) => {
     const joiner = await device(kind);
     const run = await begin(joiner);
@@ -219,7 +219,7 @@ describe('확인 번호 짝짓기', () => {
 });
 
 describe('승인은 등록된 휴대폰의 서명으로만', () => {
-  /** 양쪽이 값을 다 연, 승인만 남은 짝짓기 */
+  /** 양쪽이 값을 다 연, 승인만 남은 페어링 */
   async function awaitingApproval() {
     const joiner = await device('extension');
     const run = await begin(joiner);
@@ -258,7 +258,7 @@ describe('승인은 등록된 휴대폰의 서명으로만', () => {
   });
 });
 
-describe('짝짓기는 하나이고 시간 한도가 있다', () => {
+describe('페어링은 하나이고 시간 한도가 있다', () => {
   const start = (contentType = 'application/json') =>
     relay()(`${PUBLIC_URL}/pair`, {
       method: 'POST',
@@ -266,7 +266,7 @@ describe('짝짓기는 하나이고 시간 한도가 있다', () => {
       body: JSON.stringify({ v: 1, commitment: 'c' }),
     });
 
-  it('끝나지 않은 짝짓기가 있으면 새로 열지 않고, 거두면 열린다', async () => {
+  it('끝나지 않은 페어링이 있으면 새로 열지 않고, 거두면 열린다', async () => {
     const first = await start();
     const { pairingId } = (await first.json()) as { pairingId: string };
     expect((await start()).status).toBe(409);

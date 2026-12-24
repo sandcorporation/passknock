@@ -6,7 +6,7 @@ import { PROTOCOL_VERSION } from './version.ts';
 
 const v = z.literal(PROTOCOL_VERSION);
 
-/** 서버가 확장의 서명을 받지 않거나 폐기하며 닫는 웹소켓 코드. 확장은 다시 짝지을 때까지 붙지 않는다. */
+/** 서버가 확장의 서명을 받지 않거나 폐기하며 닫는 웹소켓 코드. 확장은 다시 페어링할 때까지 붙지 않는다. */
 export const SOCKET_REJECTED = 4001;
 
 /** 서버 → 확장 */

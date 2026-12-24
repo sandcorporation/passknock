@@ -100,7 +100,7 @@ async function holdReconnect(extension: Worker): Promise<() => Promise<void>> {
   return () => extension.evaluate(() => (globalThis as unknown as { releaseReconnect(): Promise<void> }).releaseReconnect());
 }
 
-/** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 짝짓기는 화면으로 한다. */
+/** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 페어링은 화면으로 한다. */
 async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: string[] = []): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
   const databasePath = join(directory, 'passknock.db');
@@ -129,7 +129,7 @@ async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: stri
   await openSettings(extension, settings);
   await startPairing(settings, server.url);
   await matchAndApprove(settings, phone);
-  await expect(settings.getByText(`짝지음: ${server.url}`)).toBeVisible();
+  await expect(settings.getByText(`페어링됨: ${server.url}`)).toBeVisible();
   await settings.close();
   const keys = { phone: await deviceKeyOf(phone), extension: await deviceKeyOf(extension) };
   const connected = `extension connected ${await deviceIdOf(keys.extension.publicKey)}`;
@@ -208,7 +208,7 @@ export const test = base.extend<{ stack: Stack; freshStack: Stack; cachingStack:
 
   stack: async ({ rig }, use) => withStack(rig, use),
 
-  /** 휴대폰 목록이나 짝짓기를 어지럽히는 시험은 제 것을 따로 띄운다. */
+  /** 휴대폰 목록이나 페어링을 어지럽히는 시험은 제 것을 따로 띄운다. */
   freshStack: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => withRig((rig) => withStack(rig, use)),

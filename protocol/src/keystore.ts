@@ -57,7 +57,7 @@ export async function loadOrCreateDeviceKey(): Promise<DeviceKey> {
   return { ...pair, deviceId: await deviceIdOf(pair.publicKey) };
 }
 
-/** 짝지어 고정한 상대들. 서버가 실행 중에 주는 키는 휴대폰의 보증 없이 여기에 넣지 않는다. */
+/** 페어링해 고정한 상대들. 서버가 실행 중에 주는 키는 휴대폰의 보증 없이 여기에 넣지 않는다. */
 export async function pinnedPeers(): Promise<Peer[]> {
   return withStore(KEYSTORE.peers, 'readonly', (s) => s.getAll() as IDBRequest<Peer[]>);
 }
@@ -67,7 +67,7 @@ export async function pinnedPublicKey(deviceId: string, kind: DeviceKind): Promi
   return peer?.kind === kind ? peer.publicKey : undefined;
 }
 
-/** 짝지은 서버의 출처 */
+/** 페어링한 서버의 출처 */
 export async function pairedServer(): Promise<string | undefined> {
   return withStore(KEYSTORE.device, 'readonly', (s) => s.get('server') as IDBRequest<string | undefined>);
 }
@@ -87,7 +87,7 @@ async function write(run: (device: IDBObjectStore, peers: IDBObjectStore) => voi
   }
 }
 
-/** 새로 짝지었다. 앞의 고정은 모두 버리고 서버와 함께 한 번에 바꾼다. */
+/** 새로 페어링했다. 앞의 고정은 모두 버리고 서버와 함께 한 번에 바꾼다. */
 export function replacePins(server: string, peers: Peer[]): Promise<void> {
   return write((device, store) => {
     device.put(server, 'server');

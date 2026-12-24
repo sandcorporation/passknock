@@ -1,4 +1,4 @@
-// 설정 화면. 짝짓기는 이 화면에서만 돈다. 창을 닫으면 거두고, 끝까지 간 결과만 저장한다.
+// 설정 화면. 페어링은 이 화면에서만 돈다. 창을 닫으면 거두고, 끝까지 간 결과만 저장한다.
 import { cancelPairing, deviceCall, joinPairing, type JoinFailure } from '@passknock/protocol';
 import { loadOrCreateDeviceKey, pairedServer, replacePins, syncPins } from '@passknock/protocol/keystore';
 import { hostPattern, serverOrigin } from './server-url.ts';
@@ -37,13 +37,13 @@ let pending: PendingPairing | undefined;
 async function render(): Promise<void> {
   const server = await pairedServer();
   const { rejected, untrustedPhone } = await chrome.storage.local.get(['rejected', 'untrustedPhone']);
-  state.textContent = !server ? '짝짓지 않음' : `${rejected ? '연결 거절됨' : '짝지음'}: ${server}`;
-  start.textContent = server ? '다시 짝짓기' : '짝짓기';
+  state.textContent = !server ? '페어링 안 됨' : `${rejected ? '연결 거절됨' : '페어링됨'}: ${server}`;
+  start.textContent = server ? '다시 페어링' : '페어링';
   if (server && !address.value) address.value = server;
   alertLine.textContent = untrustedPhone ? '확인되지 않은 휴대폰의 답을 거절했습니다' : '';
 }
 
-/** 앞 화면이 남긴 짝짓기를 거둔다. */
+/** 앞 화면이 남긴 페어링을 거둔다. */
 async function dropPrevious(): Promise<void> {
   const stored = await chrome.storage.session.get<{ pairing?: PendingPairing }>('pairing');
   if (stored.pairing) await cancelPairing(stored.pairing.server, stored.pairing.pairingId);
@@ -124,12 +124,12 @@ form.addEventListener('submit', (event) => {
     await pair(server);
     await render();
   })()
-    .catch(() => (notice.textContent = '짝짓지 못했습니다'))
+    .catch(() => (notice.textContent = '페어링하지 못했습니다'))
     .finally(() => (start.disabled = false));
 });
 
 developer.addEventListener('change', () => void chrome.storage.local.set({ developer: developer.checked }));
-// 창을 닫으면 바로 거둔다. 놓치면 다음 짝짓기가 저장해 둔 id 로 거둔다.
+// 창을 닫으면 바로 거둔다. 놓치면 다음 페어링이 저장해 둔 id 로 거둔다.
 addEventListener('pagehide', () => {
   if (pending) void cancelPairing(pending.server, pending.pairingId);
 });

@@ -41,7 +41,7 @@ test('둘째 휴대폰은 첫 휴대폰의 승인으로 등록해 답한다', as
   await expect(statusOf(stack, id)).resolves.toBe('submitted');
 });
 
-test('짝짓는 중에 설정 창을 닫으면 거두고, 앞의 짝짓기는 남아 다시 짝지을 수 있다', async ({ stack }) => {
+test('페어링하는 중에 설정 창을 닫으면 거두고, 앞의 페어링은 남아 다시 페어링할 수 있다', async ({ stack }) => {
   const { context, extension, phone, server, keys } = stack;
   await phone.goto(server.url);
   const settings = await context.newPage();
@@ -54,10 +54,10 @@ test('짝짓는 중에 설정 창을 닫으면 거두고, 앞의 짝짓기는 �
 
   const reopened = await context.newPage();
   await openSettings(extension, reopened);
-  await expect(reopened.getByText(`짝지음: ${server.url}`)).toBeVisible();
-  await reopened.getByRole('button', { name: '다시 짝짓기' }).click();
+  await expect(reopened.getByText(`페어링됨: ${server.url}`)).toBeVisible();
+  await reopened.getByRole('button', { name: '다시 페어링' }).click();
 
-  // 짝짓는 동안 서비스 워커가 꺼져도 설정 화면이 끝까지 가고, 새로 깨어나 연결한다.
+  // 페어링하는 동안 서비스 워커가 꺼져도 설정 화면이 끝까지 가고, 새로 깨어나 연결한다.
   const debug = await context.newCDPSession(reopened);
   await debug.send('ServiceWorker.enable');
   await debug.send('ServiceWorker.stopAllWorkers');
@@ -115,7 +115,7 @@ test('서버가 몰래 넣은 휴대폰의 답은 확장이 거절하고 알린�
   await expect(settings.getByRole('alert')).toHaveText('확인되지 않은 휴대폰의 답을 거절했습니다');
 });
 
-test('새 설치 코드로 등록한 휴대폰은 확장이 다시 짝짓기 전에는 믿지 않는다', async ({ freshStack: stack }) => {
+test('새 설치 코드로 등록한 휴대폰은 확장이 다시 페어링하기 전에는 믿지 않는다', async ({ freshStack: stack }) => {
   const { context, extension, server } = stack;
   const { stdout } = await promisify(execFile)(process.execPath, [NEW_CODE_COMMAND], {
     env: { PASSKNOCK_DB: stack.databasePath },
@@ -128,13 +128,13 @@ test('새 설치 코드로 등록한 휴대폰은 확장이 다시 짝짓기 전
 
   const settings = await context.newPage();
   await openSettings(extension, settings);
-  await settings.getByRole('button', { name: '다시 짝짓기' }).click();
+  await settings.getByRole('button', { name: '다시 페어링' }).click();
   await replacement.goto(server.url);
   await matchAndApprove(settings, replacement);
-  // 짝짓기 칸이 닫히면 새 고정이 저장된 것이다.
+  // 페어링 칸이 닫히면 새 고정이 저장된 것이다.
   await expect(settings.locator('#pairing')).toBeHidden();
 
-  // 다시 짝지은 뒤에는 새 휴대폰이 요청을 확인하고 답한다.
+  // 다시 페어링한 뒤에는 새 휴대폰이 요청을 확인하고 답한다.
   await replacement.goto(server.url);
   await confirmAndFill(replacement);
   await expect(statusOf(stack, id)).resolves.toBe('submitted');

@@ -1,4 +1,4 @@
-// 화면으로 하는 등록과 짝짓기, 그리고 브라우저 키 보관소 읽기.
+// 화면으로 하는 등록과 페어링, 그리고 브라우저 키 보관소 읽기.
 import { expect, type Page, type Worker } from '@playwright/test';
 import { KEYSTORE } from '@passknock/protocol/keystore';
 
@@ -47,11 +47,11 @@ export async function openSettings(extension: Worker, page: Page): Promise<void>
   await page.goto(`chrome-extension://${new URL(extension.url()).host}/options.html`);
 }
 
-/** 설정 화면에 서버 주소를 넣어 짝짓기를 시작한다. */
+/** 설정 화면에 서버 주소를 넣어 페어링을 시작한다. */
 export async function startPairing(settings: Page, serverUrl: string): Promise<void> {
   await settings.getByLabel('개발 설정').check();
   await settings.getByLabel('서버 주소').fill(serverUrl);
-  await settings.getByRole('button', { name: '짝짓기' }).click();
+  await settings.getByRole('button', { name: '페어링' }).click();
 }
 
 /** 두 화면의 확인 번호가 같은지 보고 새 기기에서 「같음」, 휴대폰에서 「승인」. */

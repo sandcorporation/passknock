@@ -1,4 +1,4 @@
-// 짝짓기의 화면. 새 휴대폰이 들어오는 쪽과, 등록된 휴대폰이 승인하는 쪽.
+// 페어링의 화면. 새 휴대폰이 들어오는 쪽과, 등록된 휴대폰이 승인하는 쪽.
 import {
   ApproverView,
   denyPairing,
@@ -102,7 +102,7 @@ export async function watchPairings(
   };
   say('');
   root.replaceChildren(card, notice);
-  /** 지금 화면에 보이는 짝짓기 */
+  /** 지금 화면에 보이는 페어링 */
   let shown: { id: string; leaving: AbortController } | undefined;
 
   const clear = () => {

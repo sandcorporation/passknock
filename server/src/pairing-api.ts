@@ -1,4 +1,4 @@
-// 짝짓기의 HTTP 길. 새 기기의 `/pair` 는 서명이 없고, 승인하는 `/api/pairing` 은 휴대폰의 서명이 있어야 한다.
+// 페어링의 HTTP 길. 새 기기의 `/pair` 는 서명이 없고, 승인하는 `/api/pairing` 은 휴대폰의 서명이 있어야 한다.
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   ApproverReveal,
@@ -45,7 +45,7 @@ export function pairingApi(auth: DeviceAuth, pairings: Pairings) {
       introduced.push({ voucher, subjectId: await deviceIdOf(voucher.publicKey) });
     }
 
-    // 여기부터는 기다리지 않는다. 그 사이 취소된 짝짓기를 등록하지 않는다.
+    // 여기부터는 기다리지 않는다. 그 사이 취소된 페어링을 등록하지 않는다.
     if (pairings.get(pairingId) !== pairing) return 409;
     return db.transaction(() => {
       // 검증하는 사이에 폐기한 휴대폰의 승인은 받지 않는다.
