@@ -11,6 +11,8 @@ const UNREACHABLE = '서버에 연결할 수 없습니다';
 async function holdPoll(phone: Page, matches: (url: URL) => boolean): Promise<{ held: Promise<Route> }> {
   let hold: (route: Route) => void = () => {};
   const held = new Promise<Route>((resolve) => (hold = resolve));
+  // 휴대폰 화면은 시험끼리 함께 쓴다. 앞 시험이 남긴 문서가 먼저 조회하면 붙든 것은 곧 버려질 문서의 것이 된다.
+  await phone.goto('about:blank');
   await phone.route(matches, (route) => hold(route), { times: 1 });
   return { held };
 }
