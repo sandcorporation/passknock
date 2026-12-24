@@ -11,12 +11,14 @@ import {
 } from '@passknock/protocol';
 import { loadOrCreateDeviceKey, pinnedPublicKey, syncPins, type DeviceKey } from '@passknock/protocol/keystore';
 import { enroll } from './enroll.ts';
-import { askConfirmation, askValues, STATUS, type Choice } from './form.ts';
+import { askConfirmation, askSaved, askValues, STATUS, type Choice } from './form.ts';
 import { tabBar } from './manage.ts';
 import { watchPairings } from './pairing.ts';
 import { browserDeps, createPoll, type Poll } from './poll.ts';
 import { resync } from './push.ts';
+import { createRemember, type Offer, type Remember } from './remember.ts';
 import { OPEN_REQUEST } from './sw-message.ts';
+import { browserPasskeys, savedStore } from './vault.ts';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
@@ -67,6 +69,7 @@ async function answer(
   bundle: RequestBundle,
   { known, moved }: Screen,
   watching: AbortController,
+  memory: Remember,
 ): Promise<Acted> {
   const dismiss = async (kind: Choice['kind']): Promise<Acted> => {
     // 내가 끝낸 것을 다른 곳에서 끝난 것으로 읽지 않는다.
@@ -80,9 +83,30 @@ async function answer(
     // 확인하는 사이에 끝났으면 입력칸을 열지 않는다.
     if (watching.signal.aborted) return 'failed';
   }
-  const input = await askValues(root, bundle);
-  if (input.kind !== 'values') return dismiss(input.kind);
-  const sealed = await sealAnswer(bundle, input.values, key);
+  // 저장값을 읽지 못해도 직접 입력은 된다.
+  const offer = await memory.offer(bundle).catch((): Offer => ({ saved: false, hide: false }));
+  if (watching.signal.aborted) return 'failed';
+  let values = offer.resume;
+  let keep: boolean | undefined;
+  if (!values && offer.saved) {
+    const choice = await askSaved(root, bundle);
+    if (choice.kind === 'deny' || choice.kind === 'close') return dismiss(choice.kind);
+    if (choice.kind === 'saved') {
+      values = await memory.approve();
+      if (watching.signal.aborted) return 'failed';
+    }
+  }
+  if (!values) {
+    const input = await askValues(root, bundle, offer);
+    if (input.kind !== 'values') return dismiss(input.kind);
+    ({ values, keep } = input);
+    // 사용자가 누른 순간이라야 지문 창이 뜬다. 취소해도 값은 보낸다.
+    if (keep) await memory.hold();
+  }
+  // 지문 창이 떠 있는 사이에 끝났거나 화면이 바뀌었으면 보내지 않는다.
+  if (watching.signal.aborted) return 'failed';
+  memory.sent(bundle, values, keep);
+  const sealed = await sealAnswer(bundle, values, key);
   return (await post(call, bundle, 'answer', JSON.stringify(sealed))).ok ? 'sent' : 'failed';
 }
 
@@ -106,6 +130,7 @@ async function follow(
   poll: Poll,
   first: Screen,
   refused: Set<string>,
+  memory: Remember,
 ): Promise<boolean> {
   let screen = first;
   for (;;) {
@@ -117,10 +142,16 @@ async function follow(
       return true;
     }
     const watching = new AbortController();
-    const changed = watch(poll, bundle, watching.signal).catch(() => undefined);
+    const changed = watch(poll, bundle, watching.signal)
+      .catch(() => undefined)
+      .then((update) => {
+        // 화면을 알 수 없게 되면 푼 값과 키를 버린다.
+        if (!update && !watching.signal.aborted) void memory.end();
+        return update;
+      });
     // 알 수 없게 된 것은 끝난 것이 아니다. 입력 화면을 그대로 둔다.
     const elsewhere = changed.then((update) => (update ? ('elsewhere' as const) : new Promise<never>(() => {})));
-    const acted = await Promise.race([answer(key, call, bundle, screen, watching), elsewhere]);
+    const acted = await Promise.race([answer(key, call, bundle, screen, watching, memory), elsewhere]);
     if (acted === 'failed') {
       watching.abort();
       notice.textContent = '보내지 못했습니다';
@@ -131,12 +162,17 @@ async function follow(
       return true;
     }
     if (acted === 'sent') notice.textContent = '보냈습니다';
-    else root.replaceChildren();
+    else {
+      // 떠 있는 지문 창의 늦은 결과가 이 화면에 닿지 않게 한다.
+      watching.abort();
+      root.replaceChildren();
+    }
 
     const update = await changed;
     watching.abort();
     if (!update) return true;
     if (!update.next) {
+      await memory.end(update.status);
       notice.textContent = STATUS[update.status];
       return true;
     }
@@ -205,7 +241,10 @@ async function run(): Promise<void> {
       known: knownHosts.includes(new URL(next.bundle.origin).host),
       moved: moved.includes(next.bundle.requestId),
     };
-    failed = (await follow(key, call, poll, screen, refused)) ? undefined : next.bundle.requestId;
+    const memory = createRemember({ store: savedStore, passkeys: browserPasskeys, deviceId: key.deviceId });
+    // 요청이 어떻게 끝나든 푼 값과 키를 버린다.
+    const followed = await follow(key, call, poll, screen, refused, memory).finally(() => void memory.end());
+    failed = followed ? undefined : next.bundle.requestId;
   }
 }
 

@@ -137,6 +137,28 @@ export async function handleFlows(state: FlowState, req: IncomingMessage, res: S
   const is = (name: keyof Account) => post?.get(name) === account[name];
 
   switch (url.pathname) {
+    // 아이디 먼저 → 고칠 수 있는 아이디 칸이 남은 비밀번호 화면
+    case '/keep/':
+      return html(form('/keep/id', ID));
+    case '/keep/id':
+      return is('username') ? redirect('/keep/password') : redirect('/keep/');
+    case '/keep/password':
+      if (!post) return html(form('/keep/password', ID.replace('<input', `<input value="${account.username}"`) + PASSWORD));
+      return is('username') && is('password') ? redirect('/keep/done') : redirect('/keep/password');
+    case '/keep/done':
+      return html('<h1>로그인됨</h1>');
+
+    // 같은 화면인데 폼이 다른 출처로 보낸다.
+    case '/away/':
+      return html(form(`//away.${req.headers.host}/a/login`, ID + PASSWORD));
+
+    // 아이디를 기억해 비밀번호만 묻는 화면. 틀리면 같은 화면이다.
+    case '/pw/':
+      if (!post) return html(form('/pw/', PASSWORD));
+      return is('password') ? redirect('/pw/done') : redirect('/pw/');
+    case '/pw/done':
+      return html('<h1>로그인됨</h1>');
+
     // 아이디 먼저 → 비밀번호 → 여섯 칸 인증번호. 틀리면 인증번호는 다시 묻고 나머지는 처음으로 간다.
     case '/b/':
       if (state.sessions.has(jar.get('sb') ?? '')) return html('<h1>로그인됨</h1>');

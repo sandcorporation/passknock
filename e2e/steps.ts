@@ -53,7 +53,7 @@ export async function ended(stack: Stack, id: string): Promise<LoginState> {
 
 /**
  * 아무것도 바뀌지 않는 화면은 조용한 시간이 지나야 거절로 본다. 확장의 그 타이머를 당기고, 돌려준 함수로 되돌린다.
- * 사이트가 문서를 옮기지 않고 모든 값을 거절하는 시험에서만 쓴다.
+ * 사이트가 문서를 옮기지 않고 모든 값을 거절하는 시험과, 문서를 옮기는 사이트의 준비 걸음에서만 쓴다.
  */
 export async function shortenQuiet(stack: Stack): Promise<() => Promise<void>> {
   await stack.extension.evaluate((quiet) => {
