@@ -245,6 +245,24 @@ test.describe('PRF 없는 인증기', () => {
   });
 });
 
+test.describe('PRF 없는 인증기의 거절', () => {
+  test.use({ hasPrf: false });
+
+  test('저장을 켜고 낸 비밀번호가 거절돼 다시 넣으면, 저장 칸이 없어도 저장되지 않았다고 알린다', async ({ stack, authenticator }) => {
+    const login = await request(stack, stack.address().url);
+    const phone = await confirm(stack);
+    await enter(phone, { ...CREDENTIALS, password: 'wrong' });
+    await expect(phone.getByRole('alert')).toHaveText('사이트가 거절 · 남은 횟수 2');
+    await expect(phone.getByRole('checkbox')).toHaveCount(0);
+
+    await enter(phone, CREDENTIALS);
+
+    await submitted(stack, login.id, NOT_SAVED);
+    expect(await savedOrigins(phone)).toEqual([]);
+    expect(authenticator.touches).toEqual(['create']);
+  });
+});
+
 test('다른 호스트·포트·보내는 곳에는 저장값이 없고, 옮긴 암호문은 풀리지 않는다', async ({ stack, authenticator }) => {
   const { url } = stack.address();
   await save(stack, url);

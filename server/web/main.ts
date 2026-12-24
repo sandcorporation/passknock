@@ -88,7 +88,8 @@ async function answer(
   const offer = await memory.offer(bundle).catch((): Offer => ({ saved: false, hide: false }));
   if (watching.signal.aborted) return 'failed';
   let values = offer.resume;
-  let keep: boolean | undefined;
+  /** 직접 친 화면이면 있다. */
+  let typed: { keep?: boolean } | undefined;
   if (!values && offer.saved) {
     const choice = await askSaved(root, bundle);
     if (choice.kind === 'deny' || choice.kind === 'close') return dismiss(choice.kind);
@@ -100,13 +101,14 @@ async function answer(
   if (!values) {
     const input = await askValues(root, bundle, offer);
     if (input.kind !== 'values') return dismiss(input.kind);
-    ({ values, keep } = input);
+    typed = input;
+    ({ values } = input);
     // 사용자가 누른 순간이라야 지문 창이 뜬다. 취소해도 값은 보낸다.
-    if (keep) await memory.hold();
+    if (input.keep) await memory.hold();
   }
   // 지문 창이 떠 있는 사이에 끝났거나 화면이 바뀌었으면 보내지 않는다.
   if (watching.signal.aborted) return 'failed';
-  memory.sent(bundle, values, keep);
+  memory.sent(bundle, values, typed);
   const sealed = await sealAnswer(bundle, values, key);
   return (await post(call, bundle, 'answer', JSON.stringify(sealed))).ok ? 'sent' : 'failed';
 }

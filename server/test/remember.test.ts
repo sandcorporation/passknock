@@ -80,7 +80,7 @@ function phone() {
     const memory = request();
     await memory.offer(bundle);
     await memory.hold();
-    memory.sent(bundle, values, true);
+    memory.sent(bundle, values, { keep: true });
     return memory.end('submitted');
   }
 
@@ -161,7 +161,7 @@ describe('저장하지 않는 때', () => {
       const memory = my.request();
       await memory.offer(screen());
       await memory.hold();
-      memory.sent(screen(), CREDENTIALS, true);
+      memory.sent(screen(), CREDENTIALS, { keep: true });
       await expect(memory.end(status)).resolves.toBe(false);
 
       expect(my.rows.size).toBe(0);
@@ -172,7 +172,7 @@ describe('저장하지 않는 때', () => {
     const my = phone();
     const memory = my.request();
     await memory.offer(screen());
-    memory.sent(screen(), CREDENTIALS, false);
+    memory.sent(screen(), CREDENTIALS, { keep: false });
     await expect(memory.end('submitted')).resolves.toBe(false);
 
     expect(my.rows.size).toBe(0);
@@ -188,7 +188,7 @@ describe('저장하지 않는 때', () => {
     const second = asks('https://id.example.org', 'password');
     await expect(memory.offer(second)).resolves.not.toHaveProperty('keep');
     await memory.hold();
-    memory.sent(second, { password: CREDENTIALS.password }, true);
+    memory.sent(second, { password: CREDENTIALS.password }, { keep: true });
     await memory.end('submitted');
 
     expect(my.rows.size).toBe(0);
@@ -255,7 +255,7 @@ describe('저장하지 않는 때', () => {
     await memory.end('failed');
     touch();
     await holding;
-    memory.sent(screen(), CREDENTIALS, true);
+    memory.sent(screen(), CREDENTIALS, { keep: true });
     await memory.end('submitted');
 
     expect(my.rows.size).toBe(0);
@@ -322,7 +322,7 @@ describe('거절 뒤', () => {
     const retry = screen(A, { fieldKinds: ['password'], retriesLeft: 2 });
     await expect(memory.offer(retry)).resolves.toEqual({ saved: false, keep: true, hide: true });
     await memory.hold();
-    memory.sent(retry, { password: 'second-password' }, true);
+    memory.sent(retry, { password: 'second-password' }, { keep: true });
     await memory.end('submitted');
 
     expect(my.prompts).toEqual(['get']);
@@ -334,7 +334,7 @@ describe('거절 뒤', () => {
     const memory = my.request();
     await memory.offer(screen());
     await memory.hold();
-    memory.sent(screen(), CREDENTIALS, true);
+    memory.sent(screen(), CREDENTIALS, { keep: true });
     await memory.offer(screen(A, { retriesLeft: 2 }));
     await memory.end('submitted');
 
@@ -345,7 +345,7 @@ describe('거절 뒤', () => {
     const my = phone();
     const memory = my.request();
     await memory.offer(screen());
-    memory.sent(screen(), CREDENTIALS, false);
+    memory.sent(screen(), CREDENTIALS, { keep: false });
 
     await expect(memory.offer(screen(A, { retriesLeft: 2 }))).resolves.toMatchObject({ keep: false });
   });
@@ -354,6 +354,92 @@ describe('거절 뒤', () => {
     const my = phone();
 
     await expect(my.request().offer(asks(A, 'password'))).resolves.toEqual({ saved: false, hide: true });
+  });
+});
+
+describe('저장 칸이 없는 화면에서 다시 친 비밀번호', () => {
+  const retry = screen(A, { retriesLeft: 2 });
+  /** 아이디 없이 비밀번호만 묻는 다른 곳. 저장 칸이 없다. */
+  const elsewhere = asks('https://id.example.org', 'password');
+  const again = { password: 'second-password' };
+
+  /** PRF 가 없는 휴대폰에서 저장을 켜고 낸 뒤 거절됐다. */
+  async function refused(my = phone()) {
+    my.options.prf = false;
+    const memory = my.request();
+    await memory.offer(screen());
+    await memory.hold();
+    memory.sent(screen(), CREDENTIALS, { keep: true });
+    await expect(memory.offer(retry)).resolves.not.toHaveProperty('keep');
+    return { my, memory };
+  }
+
+  it('submitted 면 저장되지 않았다고 알린다', async () => {
+    const { my, memory } = await refused();
+    memory.sent(retry, { ...CREDENTIALS, ...again }, {});
+
+    await expect(memory.end('submitted')).resolves.toBe(true);
+    expect(my.rows.size).toBe(0);
+  });
+
+  it('저장 칸에서 끈 뒤에는 알리지 않는다', async () => {
+    const my = phone();
+    const memory = my.request();
+    await memory.offer(screen());
+    await memory.hold();
+    memory.sent(screen(), CREDENTIALS, { keep: true });
+    await memory.offer(retry);
+    memory.sent(retry, CREDENTIALS, { keep: false });
+    await expect(memory.offer(elsewhere)).resolves.not.toHaveProperty('keep');
+    memory.sent(elsewhere, again, {});
+
+    await expect(memory.end('submitted')).resolves.toBe(false);
+    expect(my.rows.size).toBe(0);
+  });
+
+  it('저장을 켠 적이 없으면 알리지 않는다', async () => {
+    const my = phone();
+    my.options.available = false;
+    const memory = my.request();
+    await memory.offer(screen());
+    memory.sent(screen(), CREDENTIALS, {});
+
+    await expect(memory.end('submitted')).resolves.toBe(false);
+  });
+
+  it('저장값으로 승인해 낸 것은 알리지 않는다', async () => {
+    const my = phone();
+    const other = 'https://id.example.org';
+    await my.login(screen(other));
+    const memory = my.request();
+    await memory.offer(screen());
+    memory.sent(screen(), CREDENTIALS, { keep: true });
+    await memory.offer(screen(other));
+    const values = await memory.approve();
+    memory.sent(screen(other), values!);
+
+    await expect(memory.end('submitted')).resolves.toBe(false);
+  });
+
+  it.each([
+    ['다시 치기 전에', true],
+    ['다시 친 뒤에', false],
+  ])('%s 사용자가 지우면 알리지 않는다', async (_, before) => {
+    const { my, memory } = await refused();
+    if (before) await removeSaved(my.store, memory);
+    memory.sent(retry, again, {});
+    if (!before) await removeSaved(my.store, memory);
+
+    await expect(memory.end('submitted')).resolves.toBe(false);
+  });
+
+  it('등록이 풀려 버린 것은 알리지 않는다', async () => {
+    const { my, memory } = await refused();
+    memory.sent(retry, again, {});
+
+    await wipeSaved(my.store, memory);
+
+    await expect(memory.end('submitted')).resolves.toBe(false);
   });
 });
 
@@ -371,7 +457,7 @@ describe('등록이 풀려 지우기', () => {
     const memory = my.request();
     await memory.offer(screen('https://other.example.com'));
     await memory.hold();
-    memory.sent(screen('https://other.example.com'), CREDENTIALS, true);
+    memory.sent(screen('https://other.example.com'), CREDENTIALS, { keep: true });
 
     await wipeSaved(my.store, memory);
     await expect(memory.end('submitted')).resolves.toBe(false);
@@ -402,7 +488,7 @@ describe('등록이 풀려 지우기', () => {
 
     await wipeSaved(my.store, memory);
     await memory.hold();
-    memory.sent(screen(), CREDENTIALS, true);
+    memory.sent(screen(), CREDENTIALS, { keep: true });
     await memory.end('submitted');
 
     expect(my.prompts).toEqual([]);
@@ -423,7 +509,7 @@ describe('등록이 풀려 지우기', () => {
     const memory = my.request();
     await memory.offer(screen());
     await memory.hold();
-    memory.sent(screen(), CREDENTIALS, true);
+    memory.sent(screen(), CREDENTIALS, { keep: true });
     const ended = memory.end('submitted');
     await underway;
 
@@ -488,7 +574,7 @@ describe('설정에서 지우기', () => {
     const memory = my.request();
     await memory.offer(screen());
     await memory.hold();
-    memory.sent(screen(), CREDENTIALS, true);
+    memory.sent(screen(), CREDENTIALS, { keep: true });
 
     await removeSaved(my.store, memory, origin);
     await expect(memory.end('submitted')).resolves.toBe(false);
@@ -516,7 +602,7 @@ describe('설정에서 지우기', () => {
 
     await removeSaved(my.store, memory);
     await memory.hold();
-    memory.sent(screen(), CREDENTIALS, true);
+    memory.sent(screen(), CREDENTIALS, { keep: true });
     await memory.end('submitted');
 
     expect(my.prompts).toEqual(['create']);

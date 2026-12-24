@@ -45,9 +45,11 @@ export function createRemember(vault: Vault) {
   let approved: Site | undefined;
   /** 이 요청에서 푼 저장값. 거절된 뒤에는 아이디만 남는다. */
   let unlocked: (Site & { username: string; password?: string }) | undefined;
-  /** 낸 값. 비밀번호는 저장을 켜고 직접 친 것만 남긴다. */
+  /** 낸 값. 비밀번호는 저장을 켜고 직접 친 것만 남긴다. 저장 칸이 없는 화면에서 다시 친 것은 값 없이 곳만 적는다. */
   let username: Given | undefined;
-  let password: Given | undefined;
+  let password: { site: Site; value?: string } | undefined;
+  /** 저장을 켜고 비밀번호를 낸 곳. 저장 칸에서 끄거나 그 저장을 지우면 없어진다. */
+  let wanted: Site | undefined;
   let sentPassword = false;
   let checked = true;
   let over = false;
@@ -117,15 +119,20 @@ export function createRemember(vault: Vault) {
     return pick(account, at.kinds);
   }
 
-  /** 이 화면의 값을 낸다. `keep` 은 직접 친 화면의 저장 칸 상태다. */
-  function sent(bundle: RequestBundle, values: FieldValues, keep?: boolean): void {
+  /** 이 화면의 값을 낸다. `typed` 는 직접 친 화면이면 있고, `keep` 은 거기 보인 저장 칸의 상태다. */
+  function sent(bundle: RequestBundle, values: FieldValues, typed?: { keep?: boolean }): void {
     if (over) return;
     const site = siteOf(bundle);
+    const keep = typed?.keep;
     if (keep !== undefined) checked = keep;
+    if (keep === false) wanted = undefined;
     if (values.username !== undefined) username = { value: values.username, site };
     if (values.password === undefined) return;
     sentPassword = true;
-    password = keep ? { value: values.password, site } : undefined;
+    if (keep) {
+      wanted = site;
+      password = { site, value: values.password };
+    } else password = typed && wanted ? { site } : undefined;
   }
 
   /** 쓰지 못하면 참. 저장하지 못해도 로그인은 됐다. */
@@ -149,10 +156,10 @@ export function createRemember(vault: Vault) {
     const held = key;
     const last = password;
     const name = last && usernameAt(last.site);
-    key = approved = unlocked = username = password = screen = undefined;
+    key = approved = unlocked = username = password = wanted = screen = undefined;
     if (status === 'submitted' && last) {
       missed =
-        held && name !== undefined
+        held && name !== undefined && last.value !== undefined
           ? save(held, last.site, { username: name, password: last.value })
           : Promise.resolve(true);
     }
@@ -166,6 +173,7 @@ export function createRemember(vault: Vault) {
   function forget(origin?: string): Promise<unknown> {
     const gone = (site?: Site) => site !== undefined && (origin === undefined || site.origin === origin);
     if (gone(password?.site)) password = undefined;
+    if (gone(wanted)) wanted = undefined;
     if (gone(unlocked)) approved = unlocked = undefined;
     if (screen && gone(screen.site)) delete screen.row;
     if (origin === undefined) {
