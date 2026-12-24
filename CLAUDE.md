@@ -1,6 +1,6 @@
 # passknock
 
-AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호스팅 서비스. 명세는 이슈 #1.
+AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호스팅 서비스. 명세는 이슈 #1·#28. `README.md`(영어)와 `README.ko.md` 는 절과 명령이 같게 함께 고친다.
 
 ## 폴더
 | 곳 | 내용 |
@@ -10,7 +10,8 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 | `server/web/` | 휴대폰 웹. `vault`(저장 DB `passknock-saved`·공개키 봉하기, 개인키는 패스키 PRF 로 감쌈)·`remember`(요청 하나의 저장·승인 판단, 떠 있는 지문 창 거두기, 저장값 지우기)·`enroll`(미등록 화면, 서버의 `/auth/options` 를 따른다)·`registration`(모르는 기기 401)·`outdated`(서버의 휴대폰 웹이 새 판이면 다시 열기, 판 값은 `scripts/build.ts` 가 넣는다), `public/`(CSS·manifest·아이콘), `sw.ts`(알림만) |
 | `extension/src/` | `options`(설정·페어링 화면) · `login`(순서·화면마다 새 묶음) · `tabs`(전용 탭) · `settle`(누른 뒤 다음 화면) · `page/`(칸 찾기·입력·막는 것) · `connection`(서버) · `browser`(시험용 경계) |
 | `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/`. 공격 `attack.spec`(감지기·휴대폰 저장소 검색기 `leaks`, 건수 표 `counts-reporter` → 잡 요약)·거절 `refusals.spec`·버전 `compat.spec`(지금 릴리스는 `release.ts`) |
-| `scripts/ci/` | PR 검사의 계획·판정(`gate.ts`), 공개 저장소 검사, actionlint, 이미지 확인 |
+| `scripts/` | `build`·`pack-extension`, `ci/`(PR 검사의 계획·판정 `gate.ts`, 공개 저장소 검사, actionlint, 이미지·단일 실행 파일 확인), `test/`(README·환경변수·스토어·워크플로 검사) |
+| `tailscale/` · `docs/store/` | `docker-compose.tailscale.yml` 의 Funnel 설정 · 스토어 글·개인정보 |
 
 ## 명령 (Node 24, `corepack enable` 뒤 `pnpm install`)
 - `pnpm lint` · `pnpm typecheck` · `pnpm test`(단위) · `pnpm e2e`(묶기·지금 릴리스 받기 포함, 도커 필요)
@@ -20,8 +21,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 - compose 는 `.env.example` 의 키. 이미지 안에서도 protocol 은 workspace 링크로 둔다
 - `pnpm start` 환경변수 `PASSKNOCK_PUBLIC_URL`(비면 `PASSKNOCK_TAILSCALE_SOCKET` 에서 읽는다. 겹친 `docker-compose.tailscale.yml` 이 정한다), `PASSKNOCK_DB`, `PASSKNOCK_PORT`(기본 8080), OIDC(선택. 넷이 모두 비면 설치 코드만으로 등록, 하나라도 있으면 넷 다) `PASSKNOCK_OIDC_ISSUER`·`_CLIENT_ID`·`_CLIENT_SECRET`, `PASSKNOCK_ALLOWED_USERS`(쉼표. `@` 가 있으면 확인된 이메일, 없으면 `sub`). 제공자의 redirect URI 는 `<공개 주소>/auth/callback`
 - `pnpm install-code`(이미지 안에서는 `passknock install-code`) 새 설치 코드(`PASSKNOCK_DB`). 휴대폰이 없으면 시작할 때도 낸다
-- 서버는 묶지 않고 Node 타입 지우기로 돈다: import 는 `.ts` 확장자, `enum`·매개변수 속성 금지
-- 실행 파일로도 묶인다: 시작 코드에 최상위 `await` 금지, `import.meta.url` 과 휴대폰 웹 파일 읽기는 `static.ts` 만, 운영 의존성에 네이티브 모듈 금지
+- 서버는 묶지 않고 Node 타입 지우기로 돈다: import 는 `.ts` 확장자, `enum`·매개변수 속성 금지. 실행 파일로도 묶이므로 시작 코드에 최상위 `await` 금지, `import.meta.url` 과 휴대폰 웹 파일 읽기는 `static.ts` 만, 운영 의존성에 네이티브 모듈 금지
 
 ## 시험
 - 한도: 단위 1초(`vitest.config.ts`), e2e 3초. 재시도 0. 넘으면 한도를 올리지 않고 원인을 줄인다

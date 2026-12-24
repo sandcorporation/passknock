@@ -24,8 +24,8 @@ describe('환경변수 목록', () => {
     expect([...example].sort()).toEqual([...code].filter((name) => !fixed.has(name)).sort());
   });
 
-  it('README 의 표는 코드와 compose 가 읽는 것과 같다', () => {
-    const table = names(read('README.md'), /^\| `(PASSKNOCK_[A-Z_]+)` \|/gm);
+  it.each(['README.md', 'README.ko.md'])('%s 의 표는 코드와 compose 가 읽는 것과 같다', (file) => {
+    const table = names(read(file), /^\| `(PASSKNOCK_[A-Z_]+)` \|/gm);
     expect([...table].sort()).toEqual([...code].sort());
   });
 });
