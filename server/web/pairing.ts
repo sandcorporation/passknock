@@ -12,6 +12,7 @@ import {
 } from '@passknock/protocol';
 import { addPins, pinnedPeers, replacePins, syncPins, type DeviceKey } from '@passknock/protocol/keystore';
 import { element } from './form.ts';
+import type { Poll } from './poll.ts';
 
 const KINDS: Record<DeviceKind, string> = { phone: '휴대폰', extension: '크롬 확장' };
 
@@ -88,6 +89,7 @@ export async function watchPairings(
   root: HTMLElement,
   key: DeviceKey,
   call: DeviceCall,
+  poll: Poll,
   signal: AbortSignal,
 ): Promise<void> {
   const card = element('div');
@@ -165,7 +167,7 @@ export async function watchPairings(
     const query = revision === undefined ? '' : `?after=${revision}`;
     let view: ApproverView;
     try {
-      const response = await call('GET', `/api/pairing${query}`, '', signal);
+      const response = await poll(`/api/pairing${query}`, '/api/pairing', signal);
       if (!response.ok) return clear();
       view = ApproverView.parse(await response.json());
     } catch (error) {

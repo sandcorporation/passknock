@@ -14,23 +14,25 @@ import { enroll } from './enroll.ts';
 import { askConfirmation, askValues, STATUS, type Choice } from './form.ts';
 import { tabBar } from './manage.ts';
 import { watchPairings } from './pairing.ts';
+import { browserDeps, createPoll, type Poll } from './poll.ts';
 import { resync } from './push.ts';
 import { OPEN_REQUEST } from './sw-message.ts';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
 const pairing = document.querySelector<HTMLElement>('#pairing')!;
+const offline = document.querySelector<HTMLElement>('#offline')!;
 
-async function extensionKeyOf(deviceId: string, key: DeviceKey, call: DeviceCall): Promise<string | undefined> {
+async function extensionKeyOf(deviceId: string, key: DeviceKey, poll: Poll): Promise<string | undefined> {
   const known = await pinnedPublicKey(deviceId, 'extension');
   if (known) return known;
   // 다른 휴대폰이 승인한 확장은 그 휴대폰의 보증으로 고정한다.
-  await syncPins(location.origin, { deviceId: key.deviceId, kind: 'phone' }, call);
+  await syncPins(location.origin, { deviceId: key.deviceId, kind: 'phone' }, (_, path) => poll(path, path));
   return pinnedPublicKey(deviceId, 'extension');
 }
 
-async function verified(request: SignedRequest, key: DeviceKey, call: DeviceCall): Promise<RequestBundle | undefined> {
-  const extensionKey = await extensionKeyOf(request.signerId, key, call);
+async function verified(request: SignedRequest, key: DeviceKey, poll: Poll): Promise<RequestBundle | undefined> {
+  const extensionKey = await extensionKeyOf(request.signerId, key, poll);
   if (!extensionKey) return undefined;
   return verifyRequest(request, extensionKey, Date.now()).catch(() => undefined);
 }
@@ -40,8 +42,9 @@ function pathOf(bundle: RequestBundle, verb = ''): string {
   return `/api/requests/${encodeURIComponent(bundle.requestId)}${verb}?screen=${encodeURIComponent(bundle.ephemeralKey)}`;
 }
 
+/** 보내다 끊겨도 다시 보내지 않는다. 닿지 않은 것은 실패한 답이다. */
 function post(call: DeviceCall, bundle: RequestBundle, verb: string, body = ''): Promise<Response> {
-  return call('POST', pathOf(bundle, `/${verb}`), body);
+  return call('POST', pathOf(bundle, `/${verb}`), body).catch(() => Response.error());
 }
 
 /** 휴대폰에 보일 화면 하나 */
@@ -84,9 +87,9 @@ async function answer(
 }
 
 /** 보는 화면 뒤의 것(다음 화면이나 끝)이 올 때까지. 알 수 없게 되면 undefined. */
-async function watch(call: DeviceCall, bundle: RequestBundle, signal: AbortSignal): Promise<RequestUpdate | undefined> {
+async function watch(poll: Poll, bundle: RequestBundle, signal: AbortSignal): Promise<RequestUpdate | undefined> {
   for (;;) {
-    const response = await call('GET', `${pathOf(bundle)}&wait=1`, '', signal);
+    const response = await poll(`${pathOf(bundle)}&wait=1`, pathOf(bundle), signal);
     if (!response.ok) return undefined;
     const update = RequestUpdate.parse(await response.json());
     if (update.next || isFinal(update.status)) return update;
@@ -100,12 +103,13 @@ async function watch(call: DeviceCall, bundle: RequestBundle, signal: AbortSigna
 async function follow(
   key: DeviceKey,
   call: DeviceCall,
+  poll: Poll,
   first: Screen,
   refused: Set<string>,
 ): Promise<boolean> {
   let screen = first;
   for (;;) {
-    const bundle = await verified(screen.request, key, call);
+    const bundle = await verified(screen.request, key, poll);
     if (!bundle) {
       refused.add(screen.request.bundle.requestId);
       root.replaceChildren();
@@ -113,7 +117,7 @@ async function follow(
       return true;
     }
     const watching = new AbortController();
-    const changed = watch(call, bundle, watching.signal).catch(() => undefined);
+    const changed = watch(poll, bundle, watching.signal).catch(() => undefined);
     // 알 수 없게 된 것은 끝난 것이 아니다. 입력 화면을 그대로 둔다.
     const elsewhere = changed.then((update) => (update ? ('elsewhere' as const) : new Promise<never>(() => {})));
     const acted = await Promise.race([answer(key, call, bundle, screen, watching), elsewhere]);
@@ -147,6 +151,7 @@ let stop = (): void => {};
 async function run(): Promise<void> {
   const key = await loadOrCreateDeviceKey();
   const call = deviceCall(location.origin, key);
+  const poll = createPoll(call, browserDeps((is) => (offline.hidden = !is)));
   let watching: AbortController | undefined;
   const refused = new Set<string>();
   const nav = document.querySelector('nav')!;
@@ -164,7 +169,7 @@ async function run(): Promise<void> {
   // 첫 조회는 바로 답을 받아 빈 상태를 보이고, 그 뒤로는 요청이 생길 때까지 서버가 붙든다.
   let path = '/api/requests';
   for (;;) {
-    const response = await call('GET', path);
+    const response = await poll(path, '/api/requests');
     path = '/api/requests?wait=1';
     if (response.status === 401) {
       tabs.hide();
@@ -180,7 +185,7 @@ async function run(): Promise<void> {
     tabs.show();
     if (!watching) {
       watching = new AbortController();
-      watchPairings(pairing, key, call, watching.signal).catch(() => (notice.textContent = '서버에 연결할 수 없습니다'));
+      watchPairings(pairing, key, call, poll, watching.signal).catch(() => (notice.textContent = '서버에 연결할 수 없습니다'));
     }
     // 알림을 다시 알리지 못해도 요청은 보인다.
     if (!resynced) void resync(key).catch(() => {});
@@ -200,7 +205,7 @@ async function run(): Promise<void> {
       known: knownHosts.includes(new URL(next.bundle.origin).host),
       moved: moved.includes(next.bundle.requestId),
     };
-    failed = (await follow(key, call, screen, refused)) ? undefined : next.bundle.requestId;
+    failed = (await follow(key, call, poll, screen, refused)) ? undefined : next.bundle.requestId;
   }
 }
 
