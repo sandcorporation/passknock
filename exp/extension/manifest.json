@@ -1,0 +1,10 @@
+{
+  "manifest_version": 3,
+  "name": "passknock 전용 탭 시험",
+  "version": "0.0.1",
+  "description": "전용 탭 로그인 시제품. 가짜 표식 값만 입력한다.",
+  "permissions": ["tabs", "scripting", "storage", "browsingData", "debugger"],
+  "host_permissions": ["<all_urls>"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html" }
+}

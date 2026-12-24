@@ -1,0 +1,9 @@
+<!doctype html>
+<meta charset="utf-8">
+<style>body { width: 320px; font: 13px system-ui; } label { display: block; margin: 6px 0; } input[type=url] { width: 100%; }</style>
+<label>로그인 주소 <input type="url" id="url" value="http://127.0.0.1:8787/a/"></label>
+<label><input type="checkbox" id="hold"> 전용 탭 60초 열어 두기</label>
+<label>열 곳 <select id="surface"><option value="tab">새 탭</option><option value="window">팝업 창</option></select></label>
+<button id="start">로그인</button>
+<pre id="result"></pre>
+<script src="popup.js"></script>
