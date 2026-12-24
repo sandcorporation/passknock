@@ -1,9 +1,9 @@
 // 휴대폰의 저장·승인 판단. 저장소와 패스키는 메모리의 가짜를 넣고 암호화는 진짜로 한다.
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { FieldKind, RequestBundle } from '@passknock/protocol';
 import { watchRegistration } from '../web/registration.ts';
-import { createRemember, removeSaved, wipeSaved } from '../web/remember.ts';
-import type { Passkey, Passkeys, SavedRow, SavedStore } from '../web/vault.ts';
+import { createRemember, removeSaved, wipeSaved, type Remember } from '../web/remember.ts';
+import { keysOf, type Passkey, type Passkeys, type SavedRow, type SavedStore } from '../web/vault.ts';
 
 const A = 'https://login.example.com';
 
@@ -36,7 +36,11 @@ function phone() {
     cancel: false,
     /** 지문 창이 닫히기까지 붙드는 것 */
     wait: Promise.resolve(),
+    /** 이 휴대폰의 패스키가 내는 PRF 결과를 채우는 바이트 */
+    secret: 200,
   };
+  /** 가장 나중에 만든 패스키. 같은 사용자 id 로 다시 만들면 앞의 것은 없어진다. */
+  let credential = 0;
   const prompts: string[] = [];
   const results: Uint8Array[] = [];
   const touch = async (kind: string) => {
@@ -45,7 +49,7 @@ function phone() {
     if (options.cancel) throw new DOMException('', 'NotAllowedError');
   };
   const prf = () => {
-    const bytes = new Uint8Array(32).fill(7);
+    const bytes = new Uint8Array(32).fill(options.secret);
     results.push(bytes);
     return bytes;
   };
@@ -53,11 +57,12 @@ function phone() {
     available: () => Promise.resolve(options.available),
     async create() {
       await touch('create');
-      const id = new Uint8Array([1]);
+      const id = new Uint8Array([++credential]);
       return { id, enabled: options.prf, ...(options.prf && options.evalAtCreate && { prf: prf() }) };
     },
-    async get() {
+    async get(id) {
       await touch('get');
+      if (id[0] !== credential) throw new DOMException('', 'NotAllowedError');
       return prf();
     },
   };
@@ -67,7 +72,10 @@ function phone() {
     put: (row) => Promise.resolve(void rows.set(row.origin, row)),
     remove: (origin) => Promise.resolve(void rows.delete(origin)),
     passkey: () => Promise.resolve(state.passkey),
-    setPasskey: (passkey) => Promise.resolve(void (state.passkey = passkey)),
+    changePasskey(change) {
+      state.passkey = change(state.passkey) ?? state.passkey;
+      return Promise.resolve();
+    },
     clear() {
       state.passkey = undefined;
       return Promise.resolve(void rows.clear());
@@ -91,7 +99,13 @@ function phone() {
     return memory.approve();
   }
 
-  return { rows, state, options, prompts, results, store, request, login, open };
+  /** 앞 판에서 패스키만 만들어 둔 휴대폰 */
+  function withPasskeyOnly() {
+    credential = 1;
+    state.passkey = { id: new Uint8Array([credential]) };
+  }
+
+  return { rows, state, options, prompts, results, store, request, login, open, withPasskeyOnly };
 }
 
 describe('저장하고 쓰기', () => {
@@ -100,7 +114,7 @@ describe('저장하고 쓰기', () => {
     await my.login();
 
     const row = my.rows.get(A)!;
-    expect(Object.keys(row).sort()).toEqual(['ciphertext', 'formOrigin', 'iv', 'origin']);
+    expect(Object.keys(row).sort()).toEqual(['ciphertext', 'ephemeralKey', 'formOrigin', 'iv', 'origin']);
     expect(Buffer.from(row.ciphertext).toString('latin1')).not.toContain(CREDENTIALS.password);
     const memory = my.request();
     await expect(memory.offer(screen())).resolves.toEqual({ saved: true, keep: true, hide: true });
@@ -150,6 +164,192 @@ describe('저장하고 쓰기', () => {
 
     my.rows.set(A, { ...row, formOrigin: moved });
     await expect(my.open(screen(A, { formOrigin: moved }))).resolves.toBeUndefined();
+  });
+});
+
+/** 저장해 둔 키 쌍. 없으면 시험이 틀린 것이다. */
+const keysIn = (my: ReturnType<typeof phone>) => keysOf(my.state.passkey)!;
+
+describe('공개키로 봉하기', () => {
+  const B = 'https://other.example.com';
+  const changed = { ...CREDENTIALS, password: 'second-password' };
+
+  it('공개키가 있으면 지문을 묻지 않고 저장한다', async () => {
+    const my = phone();
+    await my.login();
+    my.prompts.length = 0;
+
+    await expect(my.login(screen(B), changed)).resolves.toBe(false);
+
+    expect(my.prompts).toEqual([]);
+    await expect(my.open(screen(B))).resolves.toEqual(changed);
+  });
+
+  it('거절 뒤 직접 넣어 저장값을 바꿀 때도 지문을 묻지 않는다', async () => {
+    const my = phone();
+    await my.login();
+    my.prompts.length = 0;
+    const memory = my.request();
+    await memory.offer(screen());
+    await memory.hold();
+    memory.sent(screen(), CREDENTIALS, { keep: true });
+    const retry = screen(A, { retriesLeft: 2 });
+    await memory.offer(retry);
+    await memory.hold();
+    memory.sent(retry, changed, { keep: true });
+    await memory.end('submitted');
+
+    expect(my.prompts).toEqual([]);
+    await expect(my.open()).resolves.toEqual(changed);
+  });
+
+  it('패스키 id 만 있으면 다음 저장 때 get 한 번으로 키 쌍을 만들고, 그 뒤로는 묻지 않는다', async () => {
+    const my = phone();
+    my.withPasskeyOnly();
+
+    await expect(my.login()).resolves.toBe(false);
+    expect(my.prompts).toEqual(['get']);
+    await expect(my.login(screen(B))).resolves.toBe(false);
+
+    expect(my.prompts).toEqual(['get']);
+    await expect(my.open()).resolves.toEqual(CREDENTIALS);
+  });
+
+  it.each([
+    ['패스키를 만들 때', false],
+    ['패스키 id 만 있는 휴대폰에서', true],
+  ])('%s 취소하면 저장하지 않고 알리며, 다음 저장에서 다시 된다', async (_, passkeyOnly) => {
+    const my = phone();
+    if (passkeyOnly) my.withPasskeyOnly();
+    my.options.cancel = true;
+
+    await expect(my.login()).resolves.toBe(true);
+    expect(my.rows.size).toBe(0);
+    expect(keysOf(my.state.passkey)).toBeUndefined();
+
+    my.options.cancel = false;
+    await expect(my.login()).resolves.toBe(false);
+    await expect(my.open()).resolves.toEqual(CREDENTIALS);
+  });
+
+  it('줄마다 새 임시 키를 쓴다', async () => {
+    const my = phone();
+    await my.login();
+    await my.login(screen(B));
+
+    expect(my.rows.get(A)!.ephemeralKey).not.toBe(my.rows.get(B)!.ephemeralKey);
+  });
+
+  it('바꿔 넣은 공개키나 감싼 개인키로는 풀리지 않는다', async () => {
+    const my = phone();
+    const other = phone();
+    other.options.secret = 201;
+    await my.login();
+    await other.login();
+    const passkey = my.state.passkey as { id: Uint8Array<ArrayBuffer> };
+    const [mine, theirs] = [keysIn(my), keysIn(other)];
+
+    for (const keys of [
+      { ...mine, publicKey: theirs.publicKey },
+      { ...mine, iv: theirs.iv, wrapped: theirs.wrapped },
+      theirs,
+    ]) {
+      my.state.passkey = { ...passkey, keys };
+      await expect(my.open()).resolves.toBeUndefined();
+    }
+    my.state.passkey = { ...passkey, keys: mine };
+    await expect(my.open()).resolves.toEqual(CREDENTIALS);
+  });
+
+  it('개인키 원문, PRF 결과, 아이디·비밀번호를 두지 않고, 푼 개인키는 꺼낼 수 없다', async () => {
+    const generate = vi.spyOn(crypto.subtle, 'generateKey');
+    const unwrap = vi.spyOn(crypto.subtle, 'unwrapKey');
+    const my = phone();
+    await my.login();
+    // 처음 만든 키 쌍이 저장용이다. 뒤의 것은 줄의 임시 키다.
+    const pair = (await generate.mock.results[0]!.value) as CryptoKeyPair;
+    const { d } = await crypto.subtle.exportKey('jwk', pair.privateKey);
+    await my.open();
+    const opened = await (unwrap.mock.results[0]!.value as Promise<CryptoKey>);
+    vi.restoreAllMocks();
+
+    expect(opened.extractable).toBe(false);
+    const { publicKey, iv, wrapped } = keysIn(my);
+    const stored = Buffer.concat(
+      [iv, new Uint8Array(wrapped), Buffer.from(publicKey, 'base64url')].concat(
+        [...my.rows.values()].flatMap((row) => [row.iv, new Uint8Array(row.ciphertext)]),
+      ),
+    );
+    for (const secret of [
+      Buffer.from(d!, 'base64url'),
+      Buffer.alloc(32, my.options.secret),
+      Buffer.from(CREDENTIALS.username),
+      Buffer.from(CREDENTIALS.password),
+    ]) {
+      expect(stored.includes(secret)).toBe(false);
+    }
+  });
+
+  it('처음 저장하기 전에 열어 둔 다른 창은 패스키를 다시 만들지 않는다', async () => {
+    const my = phone();
+    const late = my.request();
+    await late.offer(screen(B));
+    await my.login();
+    await late.hold();
+    late.sent(screen(B), changed, { keep: true });
+    await late.end('submitted');
+
+    expect(my.prompts).toEqual(['create']);
+    await expect(my.open()).resolves.toEqual(CREDENTIALS);
+    await expect(my.open(screen(B))).resolves.toEqual(changed);
+  });
+
+  it('늦게 키 쌍을 만든 창은 먼저 둔 것을 덮지 않고, 남은 공개키로 봉한다', async () => {
+    const my = phone();
+    my.withPasskeyOnly();
+    /** 지문 창을 붙든 채 저장하려는 창 */
+    const pressed = async (bundle: RequestBundle) => {
+      const fingerprint = gate();
+      my.options.wait = fingerprint.closed;
+      const memory = my.request();
+      await memory.offer(bundle);
+      const shown = my.prompts.length;
+      const holding = memory.hold();
+      await vi.waitFor(() => expect(my.prompts).toHaveLength(shown + 1));
+      return async () => {
+        fingerprint.open();
+        await holding;
+        memory.sent(bundle, CREDENTIALS, { keep: true });
+        return memory.end('submitted');
+      };
+    };
+    const first = await pressed(screen());
+    const second = await pressed(screen(B));
+
+    await expect(first()).resolves.toBe(false);
+    await expect(second()).resolves.toBe(false);
+
+    for (const bundle of [screen(), screen(B)]) await expect(my.open(bundle)).resolves.toEqual(CREDENTIALS);
+  });
+
+  it.each([
+    ['설정에서 모두 지우면', (my: ReturnType<typeof phone>, memory: Remember) => removeSaved(my.store, memory)],
+    ['다른 창에서 모두 지우면', (my: ReturnType<typeof phone>) => my.store.clear()],
+  ])('지문 창이 떠 있는 사이 %s 늦게 만든 키 쌍을 두지 않는다', async (_, clear) => {
+    const my = phone();
+    my.withPasskeyOnly();
+    const fingerprint = gate();
+    my.options.wait = fingerprint.closed;
+    const memory = my.request();
+    await memory.offer(screen());
+    const holding = memory.hold();
+    await vi.waitFor(() => expect(my.prompts).toEqual(['get']));
+
+    await clear(my, memory);
+    fingerprint.open();
+    await holding;
+
+    expect(my.state.passkey).toBeUndefined();
   });
 });
 

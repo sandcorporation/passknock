@@ -7,6 +7,7 @@ import { Database } from '@passknock/server/db';
 import { matchAndApprove, openSettings, registerPhone, startPairing } from './devices.ts';
 import { expect, test, type Stack } from './fixtures.ts';
 import { MARK } from './site/server.ts';
+import { shortenQuiet } from './steps.ts';
 
 const NEW_CODE_COMMAND = fileURLToPath(new URL('../server/src/new-install-code.ts', import.meta.url));
 
@@ -122,6 +123,8 @@ test('새 설치 코드로 등록한 휴대폰은 확장이 다시 페어링하�
   });
   const replacement = await stack.newPhone();
   await registerPhone(replacement, server.url, /설치 코드: (\S+)/.exec(stdout)![1]!);
+  // 확장의 판단 시간은 보지 않고, 사이트는 문서를 옮긴다.
+  await shortenQuiet(stack);
 
   const id = await request(stack);
   await expect(replacement.getByText('요청의 서명을 확인할 수 없습니다')).toBeVisible();
