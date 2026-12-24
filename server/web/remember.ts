@@ -48,6 +48,10 @@ export function createRemember(vault: Vault) {
   let erased = 0;
   /** 「저장된 계정으로 로그인」을 누른 화면 */
   let approved: Site | undefined;
+  /** 도는 중인 지문 창을 거두는 것. 창은 한 번에 하나다. */
+  let prompting: AbortController | undefined;
+  /** 지문 창이 도는 중에 요청의 값을 버렸다. 그 화면은 값을 내지 않는다. */
+  let dropped = false;
   /** 이 요청에서 푼 저장값. 거절된 뒤에는 아이디만 남는다. */
   let unlocked: (Site & { username: string; password?: string }) | undefined;
   /** 낸 값. 비밀번호는 저장을 켜고 직접 친 것만 남긴다. 저장 칸이 없는 화면에서 다시 친 것은 값 없이 곳만 적는다. */
@@ -66,13 +70,31 @@ export function createRemember(vault: Vault) {
   const usernameAt = (site: Site): string | undefined =>
     username && same(username.site, site) ? username.value : same(unlocked, site) ? unlocked?.username : undefined;
 
+  /** 떠 있는 지문 창을 거둔다. 거둔 것은 취소도 PRF 불가도 아니고, 다음 창은 막지 않는다. */
+  function withdraw(): void {
+    prompting?.abort();
+  }
+
+  /** `run` 이 띄우는 지문 창을 도는 동안 거둘 수 있게 한다. */
+  async function prompt<T>(run: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = (prompting = new AbortController());
+    try {
+      return await run(controller.signal);
+    } finally {
+      if (prompting === controller) prompting = undefined;
+    }
+  }
+
   /** 지문은 요청에 한 번만 묻는다. 늦게 온 결과는 들지 않는다. */
-  async function privateKey({ id, keys }: { id: Bytes; keys: SavedKeys }): Promise<CryptoKey | undefined> {
+  async function privateKey(
+    { id, keys }: { id: Bytes; keys: SavedKeys },
+    signal: AbortSignal,
+  ): Promise<CryptoKey | undefined> {
     if (key) return key;
     // 끝난 요청은 지문을 묻지 않는다.
     if (over) return undefined;
     const before = erased;
-    const opened = await unlock(vault, { id });
+    const opened = await unlock(vault, { id }, signal);
     const held = opened && (await openKeys(opened.base, keys).catch(() => undefined));
     if (over || erased !== before) return undefined;
     key = held;
@@ -82,14 +104,16 @@ export function createRemember(vault: Vault) {
   /**
    * 「이 휴대폰에 저장」을 켜고 낼 때. 공개키가 없는 휴대폰만 지문을 묻고 키 쌍을 만든다.
    * 사용자가 누른 자리에서 바로 부른다.
+   * 거짓이면 지문 창이 도는 중에 모두 지운 것이라, 낸 값에 저장하겠다는 뜻을 남기지 않는다.
    */
-  async function hold(): Promise<void> {
-    if (over) return;
+  async function hold(): Promise<boolean> {
+    if (over) return true;
     const before = erased;
     // 끝났거나 모두 지운 뒤에 늦게 만든 패스키와 키 쌍은 적지 않는다.
     const changePasskey: SavedStore['changePasskey'] = (change) =>
       store.changePasskey((current) => (over || erased !== before ? undefined : change(current)));
-    await ensureKeys({ ...vault, store: { ...store, changePasskey } });
+    await prompt((signal) => ensureKeys({ ...vault, store: { ...store, changePasskey } }, signal));
+    return erased === before;
   }
 
   async function offer(bundle: RequestBundle): Promise<Offer> {
@@ -130,7 +154,7 @@ export function createRemember(vault: Vault) {
     const at = screen;
     const saved = at?.saved;
     if (!saved) return undefined;
-    const held = await privateKey(saved);
+    const held = await prompt((signal) => privateKey(saved, signal));
     if (!held) return undefined;
     const account = await openAccount(held, at.site, saved.row).catch(() => undefined);
     // 그 사이 끝났거나, 화면이 바뀌었거나, 지웠으면 승인으로 치지 않는다.
@@ -176,6 +200,8 @@ export function createRemember(vault: Vault) {
   function end(status?: LoginStatus): Promise<boolean> {
     if (over) return missed;
     over = true;
+    dropped = prompting !== undefined;
+    withdraw();
     const last = password;
     const name = last && usernameAt(last.site);
     key = approved = unlocked = username = password = wanted = screen = undefined;
@@ -201,11 +227,12 @@ export function createRemember(vault: Vault) {
     if (origin === undefined) {
       key = undefined;
       erased++;
+      withdraw();
     }
     return missed;
   }
 
-  return { offer, approve, hold, sent, end, forget };
+  return { offer, approve, hold, sent, end, forget, withdraw, dropped: () => dropped };
 }
 
 export type Remember = ReturnType<typeof createRemember>;

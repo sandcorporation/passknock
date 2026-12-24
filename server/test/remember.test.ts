@@ -34,6 +34,8 @@ function phone() {
     /** 만들 때 PRF 결과가 함께 온다. */
     evalAtCreate: true,
     cancel: false,
+    /** 만들기 뒤에 이어 부른 `get` 을 브라우저가 막는다. */
+    blockGet: false,
     /** 지문 창이 닫히기까지 붙드는 것 */
     wait: Promise.resolve(),
     /** 이 휴대폰의 패스키가 내는 PRF 결과를 채우는 바이트 */
@@ -42,10 +44,23 @@ function phone() {
   /** 가장 나중에 만든 패스키. 같은 사용자 id 로 다시 만들면 앞의 것은 없어진다. */
   let credential = 0;
   const prompts: string[] = [];
+  /** 지금 떠 있는 지문 창의 수 */
+  let showing = 0;
   const results: Uint8Array[] = [];
-  const touch = async (kind: string) => {
+  /** 브라우저처럼, 거두면 창을 닫고 `AbortError` 로 던진다. */
+  const touch = async (kind: string, signal?: AbortSignal) => {
     prompts.push(kind);
-    await options.wait;
+    showing++;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const withdrawn = () => reject(new DOMException('', 'AbortError'));
+        if (signal?.aborted) return withdrawn();
+        signal?.addEventListener('abort', withdrawn);
+        void options.wait.then(resolve);
+      });
+    } finally {
+      showing--;
+    }
     if (options.cancel) throw new DOMException('', 'NotAllowedError');
   };
   const prf = () => {
@@ -55,14 +70,14 @@ function phone() {
   };
   const passkeys: Passkeys = {
     available: () => Promise.resolve(options.available),
-    async create() {
-      await touch('create');
+    async create(_userId, _salt, signal) {
+      await touch('create', signal);
       const id = new Uint8Array([++credential]);
       return { id, enabled: options.prf, ...(options.prf && options.evalAtCreate && { prf: prf() }) };
     },
-    async get(id) {
-      await touch('get');
-      if (id[0] !== credential) throw new DOMException('', 'NotAllowedError');
+    async get(id, _salt, signal) {
+      await touch('get', signal);
+      if (options.blockGet || id[0] !== credential) throw new DOMException('', 'NotAllowedError');
       return prf();
     },
   };
@@ -105,7 +120,7 @@ function phone() {
     state.passkey = { id: new Uint8Array([credential]) };
   }
 
-  return { rows, state, options, prompts, results, store, request, login, open, withPasskeyOnly };
+  return { rows, state, options, prompts, results, store, request, login, open, withPasskeyOnly, showing: () => showing };
 }
 
 describe('저장하고 쓰기', () => {
@@ -136,6 +151,21 @@ describe('저장하고 쓰기', () => {
     await my.login();
 
     expect(my.prompts).toEqual(['create', 'get']);
+    await expect(my.open()).resolves.toEqual(CREDENTIALS);
+  });
+
+  it('만든 뒤 이어 부른 get 이 막히면 PRF 불가로 적지 않고, 다시 연 화면은 그 패스키로 저장한다', async () => {
+    const my = phone();
+    my.options.evalAtCreate = false;
+    my.options.blockGet = true;
+    await expect(my.login()).resolves.toBe(true);
+
+    expect(my.state.passkey).toEqual({ id: new Uint8Array([1]) });
+    my.options.blockGet = false;
+    my.prompts.length = 0;
+    await expect(my.request().offer(screen())).resolves.toMatchObject({ keep: true });
+    await expect(my.login()).resolves.toBe(false);
+    expect(my.prompts).toEqual(['get']);
     await expect(my.open()).resolves.toEqual(CREDENTIALS);
   });
 
@@ -814,5 +844,89 @@ describe('설정에서 지우기', () => {
     expect(my.prompts).toEqual(['create']);
     expect([...my.rows.keys()]).toEqual([A]);
     expect(my.state.passkey).toBeDefined();
+  });
+});
+
+describe('떠 있는 지문 창 거두기', () => {
+  /** 지문 창이 닫히지 않는 휴대폰에서 저장값을 쓰려는 요청 */
+  async function approving() {
+    const my = phone();
+    await my.login();
+    my.options.wait = gate().closed;
+    const memory = my.request();
+    await memory.offer(screen());
+    const result = memory.approve();
+    await vi.waitFor(() => expect(my.showing()).toBe(1));
+    return { my, memory, result };
+  }
+
+  /** 지문 창이 닫히지 않는 휴대폰에서 처음 저장하려는 요청 */
+  async function holding() {
+    const my = phone();
+    my.options.wait = gate().closed;
+    const memory = my.request();
+    await memory.offer(screen());
+    const result = memory.hold();
+    await vi.waitFor(() => expect(my.showing()).toBe(1));
+    return { my, memory, result };
+  }
+
+  const WAYS: [string, (my: ReturnType<typeof phone>, memory: Remember) => unknown][] = [
+    ['화면이 바뀌거나 끝나 거두면', (_, memory) => memory.withdraw()],
+    ['요청의 값을 버리면', (_, memory) => memory.end('expired')],
+    ['등록이 풀리면', (my, memory) => wipeSaved(my.store, memory)],
+    ['모두 지우면', (my, memory) => removeSaved(my.store, memory)],
+  ];
+
+  it.each(WAYS)('%s 저장값을 쓰려던 창이 닫힌다', async (_, leave) => {
+    const { my, memory, result } = await approving();
+    await leave(my, memory);
+
+    await expect(result).resolves.toBeUndefined();
+    expect(my.showing()).toBe(0);
+  });
+
+  it.each(WAYS)('%s 저장하려던 창이 닫히고, PRF 불가도 패스키도 적지 않는다', async (_, leave) => {
+    const { my, memory, result } = await holding();
+    await leave(my, memory);
+
+    await result;
+    expect(my.showing()).toBe(0);
+    expect(my.state.passkey).toBeUndefined();
+  });
+
+  it('거둔 뒤 다음 화면과 다음 요청의 창은 막히지 않는다', async () => {
+    const { my, memory, result } = await approving();
+    memory.withdraw();
+    await result;
+    my.options.wait = Promise.resolve();
+
+    await memory.offer(screen());
+    await expect(memory.approve()).resolves.toEqual(CREDENTIALS);
+    await expect(my.open()).resolves.toEqual(CREDENTIALS);
+  });
+
+  it('창이 떠 있는 사이에 값을 버린 것만 `dropped` 다', async () => {
+    const dropped = await approving();
+    await dropped.memory.end();
+    expect(dropped.memory.dropped()).toBe(true);
+
+    const withdrawn = await approving();
+    withdrawn.memory.withdraw();
+    await withdrawn.result;
+    await withdrawn.memory.end();
+    expect(withdrawn.memory.dropped()).toBe(false);
+  });
+
+  it('저장하려던 창을 취소하면 저장 뜻이 남고, 모두 지워 거두면 남지 않는다', async () => {
+    const my = phone();
+    my.options.cancel = true;
+    const cancelled = my.request();
+    await cancelled.offer(screen());
+    await expect(cancelled.hold()).resolves.toBe(true);
+
+    const erased = await holding();
+    await removeSaved(erased.my.store, erased.memory);
+    await expect(erased.result).resolves.toBe(false);
   });
 });

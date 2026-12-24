@@ -191,6 +191,8 @@ export interface Authenticator {
   touches: string[];
   /** 거짓이면 지문 창이 취소된 것처럼 끝난다. */
   verify(ok: boolean): Promise<void>;
+  /** 거짓이면 손가락을 대지 않아 지문 창이 떠 있다. */
+  touching(on: boolean): Promise<void>;
   remove(): Promise<void>;
 }
 
@@ -217,6 +219,9 @@ export async function addAuthenticator(phone: Page, hasPrf: boolean): Promise<Au
     touches,
     async verify(isUserVerified) {
       await cdp.send('WebAuthn.setUserVerified', { authenticatorId, isUserVerified });
+    },
+    async touching(enabled) {
+      await cdp.send('WebAuthn.setAutomaticPresenceSimulation', { authenticatorId, enabled });
     },
     async remove() {
       await cdp.send('WebAuthn.removeVirtualAuthenticator', { authenticatorId });
