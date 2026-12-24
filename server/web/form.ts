@@ -1,4 +1,5 @@
 import type { FieldKind, FieldValues, RequestBundle } from '@passknock/protocol';
+import { registrableDomain } from '@passknock/protocol/domain';
 
 const FIELDS: Record<FieldKind, { label: string; type: string; autocomplete: string }> = {
   username: { label: '아이디', type: 'text', autocomplete: 'username' },
@@ -6,18 +7,58 @@ const FIELDS: Record<FieldKind, { label: string; type: string; autocomplete: str
   code: { label: '인증번호', type: 'text', autocomplete: 'one-time-code' },
 };
 
+export type Choice = { kind: 'deny' } | { kind: 'close' };
+export type Confirmation = Choice | { kind: 'confirm' };
+export type Input = Choice | { kind: 'values'; values: FieldValues };
+
 export function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;
 }
 
+function button(text: string, pressed: () => void): HTMLButtonElement {
+  const node = element('button', text);
+  node.type = 'button';
+  node.className = 'secondary';
+  node.addEventListener('click', pressed, { once: true });
+  return node;
+}
+
+/** 등록 도메인을 크게, 전체 호스트를 아래에. `URL` 이 국제화 도메인을 punycode 로 바꾼다. */
+function address(bundle: RequestBundle): HTMLElement[] {
+  const origin = new URL(bundle.origin);
+  const host = element('p', origin.host);
+  host.className = 'host';
+  const shown = [element('h1', registrableDomain(origin.hostname)), host];
+  if (bundle.formOrigin !== bundle.origin) shown.push(element('p', `보내는 곳: ${new URL(bundle.formOrigin).host}`));
+  return shown;
+}
+
+/** 처음 보는 호스트는 입력칸을 열기 전에 주소를 확인한다. */
+export function askConfirmation(root: HTMLElement, bundle: RequestBundle): Promise<Confirmation> {
+  return new Promise((resolve) => {
+    const settle = (kind: Confirmation['kind']) => () => {
+      root.replaceChildren();
+      resolve({ kind });
+    };
+    const confirm = button('주소 확인', settle('confirm'));
+    confirm.className = '';
+    root.replaceChildren(
+      ...address(bundle),
+      element('p', '처음 보는 사이트'),
+      confirm,
+      button('거절', settle('deny')),
+      button('닫기', settle('close')),
+    );
+  });
+}
+
 /** 서명을 확인한 묶음을 보이고, 입력이 제출되면 값을 준다. 화면의 값은 바로 지운다. */
-export function askValues(root: HTMLElement, bundle: RequestBundle): Promise<FieldValues> {
+export function askValues(root: HTMLElement, bundle: RequestBundle): Promise<Input> {
   const form = element('form');
   form.autocomplete = 'off';
-  form.append(element('h1', bundle.origin));
-  if (bundle.formOrigin !== bundle.origin) form.append(element('p', `보내는 곳: ${bundle.formOrigin}`));
+  form.append(...address(bundle));
   const inputs = bundle.fieldKinds.map((kind) => {
     const { label, type, autocomplete } = FIELDS[kind];
     const input = element('input');
@@ -29,19 +70,26 @@ export function askValues(root: HTMLElement, bundle: RequestBundle): Promise<Fie
     form.append(caption, input);
     return [kind, input] as const;
   });
-  form.append(element('button', '로그인'));
-  root.replaceChildren(form);
 
   return new Promise((resolve) => {
+    const settle = (input: Input) => {
+      root.replaceChildren();
+      resolve(input);
+    };
+    form.append(
+      element('button', '로그인'),
+      button('거절', () => settle({ kind: 'deny' })),
+      button('닫기', () => settle({ kind: 'close' })),
+    );
     form.addEventListener(
       'submit',
       (event) => {
         event.preventDefault();
         const values: FieldValues = Object.fromEntries(inputs.map(([kind, input]) => [kind, input.value]));
-        root.replaceChildren();
-        resolve(values);
+        settle({ kind: 'values', values });
       },
       { once: true },
     );
+    root.replaceChildren(form);
   });
 }

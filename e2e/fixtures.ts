@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -10,13 +11,21 @@ import { Database } from '@passknock/server/db';
 import { startFakeOidc } from '../server/test/fake-oidc.ts';
 import { deviceKeyOf, pin, type BrowserDevice } from './devices.ts';
 import { startServer, type ServerProcess } from './server-process.ts';
-import { startSite } from './site/server.ts';
+import { startSite, type Site } from './site/server.ts';
 
 const EXTENSION = fileURLToPath(new URL('../extension/dist', import.meta.url));
+/** 시간당 10건 제한에 닿기 전에 서버를 다시 띄운다. 시험 하나가 이보다 많이 만들지 않는다. */
+const OPENED_PER_SERVER = 5;
 
-export interface Stack {
+export interface LoginState {
+  id: string;
+  status: string;
+  reason?: string;
+}
+
+interface Rig {
   server: ServerProcess;
-  site: { origin: string };
+  site: Site;
   databasePath: string;
   /** 첫 휴대폰이 쓴 설치 코드 */
   installCode: string;
@@ -27,7 +36,16 @@ export interface Stack {
   phone: Page;
   keys: { phone: BrowserDevice; extension: BrowserDevice };
   /** MCP 도구를 부르고 구조화된 결과를 준다. */
-  mcp(tool: string, args: Record<string, string>): Promise<{ id: string; status: string; reason?: string }>;
+  mcp(tool: string, args: Record<string, string>): Promise<LoginState>;
+  /** 서버를 다시 띄우고 확장이 스스로 붙을 때까지 */
+  restart(): Promise<void>;
+  /** 지금 서버가 확장에 보낸 요청의 수 */
+  opened(): number;
+}
+
+export interface Stack extends Rig {
+  /** 이 시험만 쓰는 호스트의 로그인 주소. 쉬기와 확인한 호스트가 시험끼리 섞이지 않는다. */
+  address(subdomain?: string): { url: string; host: string; domain: string };
 }
 
 export async function connectAgent(serverUrl: string, token: string) {
@@ -49,8 +67,8 @@ export async function createToken(phone: Page, name: string): Promise<string> {
   return token;
 }
 
-export const test = base.extend<object, { stack: Stack }>({
-  stack: [
+export const test = base.extend<{ stack: Stack }, { rig: Rig }>({
+  rig: [
     // Playwright 는 첫 인자가 객체 분해 꼴이어야 한다.
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => {
@@ -88,10 +106,12 @@ export const test = base.extend<object, { stack: Stack }>({
       await pin(phone, extensionDevice);
       await pin(worker, phoneDevice);
       await worker.evaluate((serverUrl) => chrome.storage.local.set({ serverUrl }), server.url);
-      await server.logged(`extension connected ${extensionDevice.id}`);
+      const connected = `extension connected ${extensionDevice.id}`;
+      await server.logged(connected);
 
       const token = await createToken(phone, 'e2e-agent');
       const agent = await connectAgent(server.url, token);
+      let opened = 0;
       await use({
         server,
         site,
@@ -103,8 +123,17 @@ export const test = base.extend<object, { stack: Stack }>({
         keys,
         async mcp(tool, args) {
           const result = await agent.callTool({ name: tool, arguments: args });
-          return result.structuredContent as { id: string; status: string; reason?: string };
+          const state = result.structuredContent as LoginState;
+          if (tool === 'request_login' && state.status === 'pending') opened++;
+          return state;
         },
+        async restart() {
+          const from = server.logs.length;
+          await server.restart();
+          opened = 0;
+          await server.logged(connected, from);
+        },
+        opened: () => opened,
       });
 
       await agent.close();
@@ -117,6 +146,26 @@ export const test = base.extend<object, { stack: Stack }>({
     },
     { scope: 'worker', timeout: 10_000 },
   ],
+
+  stack: async ({ rig }, use) => {
+    if (rig.opened() >= OPENED_PER_SERVER) await rig.restart();
+    const label = `t-${randomUUID().slice(0, 8)}`;
+    const made: string[] = [];
+    await use({
+      ...rig,
+      address(subdomain = 'login') {
+        const url = new URL('/a/', rig.site.origin(`${subdomain}.${label}.localhost`));
+        return { url: url.href, host: url.host, domain: `${label}.localhost` };
+      },
+      async mcp(tool, args) {
+        const state = await rig.mcp(tool, args);
+        if (tool === 'request_login') made.push(state.id);
+        return state;
+      },
+    });
+    // 열린 요청이 남으면 다음 시험이 busy 가 된다.
+    for (const id of made) await rig.mcp('cancel_login', { id });
+  },
 });
 
 export { expect };

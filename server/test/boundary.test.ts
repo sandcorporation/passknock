@@ -1,7 +1,6 @@
 // 서버의 바깥 경계: 에이전트 토큰, 휴대폰의 서명, 확장 소켓, 답은 한 번.
 import { once } from 'node:events';
 import { request, type IncomingMessage, type RequestOptions } from 'node:http';
-import type { AddressInfo } from 'node:net';
 import {
   API_HEADERS,
   apiSigningBytes,
@@ -9,140 +8,36 @@ import {
   DeviceList,
   History,
   TokenList,
-  deviceIdOf,
-  generateEphemeralKey,
-  generateSigningKey,
   sealAnswer,
   sign,
-  signRequest,
+  SOCKET_REJECTED,
   socketAuthBytes,
-  type ExtensionMessage,
-  type KeyPair,
   type RequestBundle,
-  type ServerMessage,
 } from '@passknock/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { WebSocket } from 'ws';
-import { createApp, type App } from '../src/app.ts';
 import { authenticateAgent, authenticateApiCall, authenticateSocket, createAgentToken } from '../src/auth.ts';
-import type { Clock } from '../src/clock.ts';
-import { Database, HISTORY_LIMIT } from '../src/db.ts';
+import { HISTORY_LIMIT } from '../src/db.ts';
 import { REQUEST_TTL_MS } from '../src/requests.ts';
+import { device, PUBLIC_URL, startApp, type TestDevice } from './harness.ts';
 
-const PUBLIC_URL = 'https://passknock.example.com';
+type Server = Awaited<ReturnType<typeof startApp>>;
 
-function fakeClock() {
-  let now = 1_800_000_000_000;
-  const timers = new Set<{ at: number; run: () => void }>();
-  const clock: Clock = {
-    now: () => now,
-    after(ms, run) {
-      const timer = { at: now + ms, run };
-      timers.add(timer);
-      return () => timers.delete(timer);
-    },
-  };
-  const advance = (ms: number) => {
-    now += ms;
-    for (const timer of [...timers]) {
-      if (timer.at <= now && timers.delete(timer)) timer.run();
-    }
-  };
-  return { clock, advance };
-}
-
-interface TestDevice extends KeyPair {
-  deviceId: string;
-}
-
-async function device(): Promise<TestDevice> {
-  const pair = await generateSigningKey();
-  return { ...pair, deviceId: await deviceIdOf(pair.publicKey) };
-}
-
-let time: ReturnType<typeof fakeClock>;
-let db: Database;
-let app: App;
+let time: Server['time'];
+let db: Server['db'];
+let app: Server['app'];
 let base: string;
 let phone: TestDevice;
 let extension: TestDevice;
+let call: Server['call'];
+let openSocket: Server['openSocket'];
+let signedLogin: Server['signedLogin'];
+let close: Server['close'];
 
 beforeEach(async () => {
-  time = fakeClock();
-  db = new Database(':memory:');
-  phone = await device();
-  extension = await device();
-  await db.addDevice('phone', phone.publicKey, time.clock.now());
-  await db.addDevice('extension', extension.publicKey, time.clock.now());
-  app = createApp({ db, publicUrl: PUBLIC_URL, clock: time.clock });
-  await once(app.server.listen(0), 'listening');
-  base = `127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  ({ time, db, app, base, phone, extension, call, openSocket, signedLogin, close } = await startApp());
 });
 
-afterEach(async () => {
-  await app.close();
-  db.close();
-});
-
-async function call(signer: TestDevice, method: string, path: string, body = '', nonce: string = crypto.randomUUID()) {
-  const at = time.clock.now();
-  const bytes = await apiSigningBytes({ audience: PUBLIC_URL, method, path, time: at, nonce, body });
-  const headers = {
-    [API_HEADERS.device]: signer.deviceId,
-    [API_HEADERS.time]: String(at),
-    [API_HEADERS.nonce]: nonce,
-    [API_HEADERS.signature]: await sign(signer.privateKey, bytes),
-  };
-  const send = () => fetch(`http://${base}${path}`, { method, headers, ...(body && { body }) });
-  return Object.assign(await send(), { replay: send });
-}
-
-/** 서버 메시지를 차례로 받는 가짜 확장 */
-async function openSocket(signer: TestDevice) {
-  const socket = new WebSocket(`ws://${base}/extension`);
-  const inbox: ServerMessage[] = [];
-  let arrived = () => {};
-  socket.on('message', (data) => {
-    inbox.push(JSON.parse((data as Buffer).toString()) as ServerMessage);
-    arrived();
-  });
-  const next = async () => {
-    while (inbox.length === 0) await new Promise<void>((resolve) => (arrived = resolve));
-    return inbox.shift()!;
-  };
-  const send = (message: ExtensionMessage) => socket.send(JSON.stringify(message));
-  const closed = once(socket, 'close');
-  const challenge = await next();
-  if (challenge.type !== 'challenge') throw new Error('challenge');
-  const signature = await sign(signer.privateKey, socketAuthBytes(PUBLIC_URL, challenge.nonce));
-  send({ v: 1, type: 'auth', deviceId: signer.deviceId, signature });
-  return { socket, next, send, closed, inbox };
-}
-
-/** 확장이 서명한 요청까지 올라온 상태를 만든다. */
-async function signedLogin(agentId = 'agent') {
-  const link = await openSocket(extension);
-  await link.next(); // ready
-  const login = app.requests.create(agentId, 'https://login.example.com/');
-  const open = await link.next();
-  if (open.type !== 'login.open') throw new Error('open');
-  const ephemeral = await generateEphemeralKey();
-  const request = await signRequest(
-    {
-      requestId: login.id,
-      origin: 'https://login.example.com',
-      documentId: 'DOC',
-      fieldKinds: ['password'],
-      formOrigin: 'https://login.example.com',
-      expiresAt: open.expiresAt,
-      ephemeralKey: ephemeral.publicKey,
-    },
-    extension,
-  );
-  link.send({ v: 1, type: 'login.request', request });
-  await app.requests.waitPending(500);
-  return { link, login, request };
-}
+afterEach(() => close());
 
 describe('에이전트 토큰', () => {
   it('DB 에는 해시만 있고 그 토큰만 통한다', () => {
@@ -240,7 +135,7 @@ describe('휴대폰 API', () => {
 describe('확장 소켓', () => {
   it('등록되지 않은 키나 휴대폰 키의 서명은 끊는다', async () => {
     for (const signer of [await device(), phone, { ...(await device()), deviceId: extension.deviceId }]) {
-      await (await openSocket(signer)).closed;
+      expect((await (await openSocket(signer)).closed)[0]).toBe(SOCKET_REJECTED);
     }
     expect(app.requests.create('agent', 'https://login.example.com/').status).toBe('pc_offline');
   });
@@ -326,24 +221,40 @@ describe('토큰 관리', () => {
     expect((await call(phone, 'DELETE', `/api/tokens/${id}`)).status).toBe(404);
   });
 
-  it('폐기 전에 시작한 MCP 호출은 본문이 뒤에 와도 요청을 만들지 못한다', async () => {
-    const { id, token } = await newToken('laptop');
-    const link = await openSocket(extension);
-    await link.next(); // ready
-    const { body, headers } = mcpCall(token, 'request_login', { url: 'https://login.example.com/' });
+  /** 첫 바이트만 보내고 멈춘 MCP 호출. 부르면 나머지를 보내고 답을 읽는다. */
+  async function slowMcp(token: string, tool: string, args: object) {
+    const { body, headers } = mcpCall(token, tool, args);
     const [host, port] = base.split(':') as [string, string];
     const slow = request({ host, port, path: '/mcp', method: 'POST', headers });
     const answered = once(slow, 'response') as Promise<[IncomingMessage]>;
     const arrived = once(app.server, 'request');
     slow.write(body.slice(0, 1));
     await arrived;
+    return async () => {
+      slow.end(body.slice(1));
+      const [response] = await answered;
+      return JSON.parse((await response.setEncoding('utf8').toArray()).join('')) as unknown;
+    };
+  }
+
+  it('폐기 전에 시작한 MCP 호출은 본문이 뒤에 와도 요청을 만들지 못한다', async () => {
+    const { id, token } = await newToken('laptop');
+    const link = await openSocket(extension);
+    await link.next(); // ready
+    const finish = await slowMcp(token, 'request_login', { url: 'https://login.example.com/' });
 
     expect((await call(phone, 'DELETE', `/api/tokens/${id}`)).status).toBe(204);
-    slow.end(body.slice(1));
-    const [response] = await answered;
-    const text = (await response.setEncoding('utf8').toArray()).join('');
-    expect(JSON.parse(text)).toMatchObject({ result: { isError: true } });
+    await expect(finish()).resolves.toMatchObject({ result: { isError: true } });
     expect(link.inbox).toEqual([]);
+  });
+
+  it('폐기 전에 시작한 cancel_login 도 본문이 뒤에 오면 거절한다', async () => {
+    const { id, token } = await newToken('laptop');
+    const { login } = await signedLogin(id);
+    const finish = await slowMcp(token, 'cancel_login', { id: login.id });
+
+    expect((await call(phone, 'DELETE', `/api/tokens/${id}`)).status).toBe(204);
+    await expect(finish()).resolves.toMatchObject({ result: { isError: true } });
   });
 });
 
@@ -375,10 +286,10 @@ describe('기기 관리', () => {
 
     expect((await call(phone, 'DELETE', `/api/devices/${extension.deviceId}`)).status).toBe(204);
     await expect(link.next()).resolves.toMatchObject({ type: 'login.cancel', requestId: login.id });
-    await link.closed;
+    expect((await link.closed)[0]).toBe(SOCKET_REJECTED);
     expect(app.requests.get('agent', login.id)?.status).toBe('failed');
     expect(app.requests.create('agent', 'https://login.example.com/').status).toBe('pc_offline');
-    await (await openSocket(extension)).closed;
+    expect((await (await openSocket(extension)).closed)[0]).toBe(SOCKET_REJECTED);
   });
 
   it('답한 휴대폰을 폐기하면 그 요청이 끝난다', async () => {
@@ -455,6 +366,12 @@ describe('요청 기록', () => {
       { endedAt: at, agent: 'laptop', host: 'login.example.com', status: 'submitted' },
       { endedAt: at - 1_000, agent: 'laptop', host: 'offline.example.com', status: 'pc_offline' },
     ]);
+  });
+
+  it('제한에 막혀 아무에게도 가지 않은 요청은 남기지 않는다', async () => {
+    await signedLogin();
+    expect(app.requests.create('agent', 'https://login.example.com/').reason).toBe('busy');
+    await expect(history()).resolves.toEqual([]);
   });
 
   it(`최근 ${HISTORY_LIMIT}건만 남는다`, () => {

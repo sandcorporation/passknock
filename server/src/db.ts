@@ -39,6 +39,10 @@ const SCHEMA = `
     host TEXT NOT NULL,
     status TEXT NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS confirmed_hosts (
+    host TEXT PRIMARY KEY,
+    created_at INTEGER NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS api_nonces (
     nonce TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
@@ -171,6 +175,15 @@ export class Database {
   agentByTokenHash(tokenHash: string): string | undefined {
     const row = this.#db.prepare('SELECT id FROM agent_tokens WHERE token_hash = ?').get(tokenHash);
     return row?.id as string | undefined;
+  }
+
+  /** 휴대폰에서 주소를 확인한 호스트. 호스트 말고는 적지 않는다. */
+  confirmHost(host: string, now: number): void {
+    this.#db.prepare('INSERT OR IGNORE INTO confirmed_hosts (host, created_at) VALUES (?, ?)').run(host, now);
+  }
+
+  isHostConfirmed(host: string): boolean {
+    return this.#db.prepare('SELECT 1 FROM confirmed_hosts WHERE host = ?').get(host) !== undefined;
   }
 
   /** 처음 보는 nonce 면 적고 참. */

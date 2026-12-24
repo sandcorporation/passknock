@@ -3,11 +3,11 @@ import { PROTOCOL_VERSION, SealedAnswer, type PendingRequests } from '@passknock
 import { authenticateApiCall, type DeviceAuth } from './auth.ts';
 import { parseJson, readBody, send } from './http.ts';
 import type { ManageApi } from './manage-api.ts';
-import type { AnswerResult, LoginRequests } from './requests.ts';
+import { hostOf, type LoginRequests, type PhoneResult } from './requests.ts';
 
 export const LONG_POLL_MS = 25_000;
 
-const ANSWER_STATUS: Record<AnswerResult, number> = { accepted: 204, unknown: 404, duplicate: 409, pc_offline: 410 };
+const RESULT_STATUS: Record<PhoneResult, number> = { accepted: 204, unknown: 404, duplicate: 409, pc_offline: 410 };
 
 /** 휴대폰 API. 모든 호출에 등록된 휴대폰의 서명이 있어야 한다. */
 export function phoneApi(auth: DeviceAuth, requests: LoginRequests, manage: ManageApi) {
@@ -22,17 +22,28 @@ export function phoneApi(auth: DeviceAuth, requests: LoginRequests, manage: Mana
       const revoked = () => !auth.db.device(phone.id);
       if (url.searchParams.has('wait')) await requests.waitPending(LONG_POLL_MS, revoked);
       if (revoked()) return send(res, 401);
-      return send(res, 200, { v: PROTOCOL_VERSION, requests: requests.pending() } satisfies PendingRequests);
+      const pending = requests.pending();
+      const knownHosts = [...new Set(pending.map((r) => hostOf(r.bundle.origin)))].filter((h) => auth.db.isHostConfirmed(h));
+      return send(res, 200, { v: PROTOCOL_VERSION, requests: pending, knownHosts } satisfies PendingRequests);
     }
 
-    const answered = /^\/api\/requests\/([^/]+)\/answer$/.exec(url.pathname);
-    if (req.method === 'POST' && answered) {
+    const action = /^\/api\/requests\/([^/]+)\/(answer|confirm|deny|close)$/.exec(url.pathname);
+    if (req.method !== 'POST' || !action) return manage(res, `${req.method} ${url.pathname}`, body);
+    const [, requestId, verb] = action as unknown as [string, string, 'answer' | 'confirm' | 'deny' | 'close'];
+
+    if (verb === 'answer') {
       const answer = SealedAnswer.safeParse(parseJson(body));
-      if (!answer.success || answer.data.requestId !== answered[1]) return send(res, 400);
+      if (!answer.success || answer.data.requestId !== requestId) return send(res, 400);
       if (answer.data.signerId !== phone.id) return send(res, 400);
-      return send(res, ANSWER_STATUS[requests.answer(answer.data, phone.id)]);
+      return send(res, RESULT_STATUS[requests.answer(answer.data, phone.id)]);
     }
-
-    manage(res, `${req.method} ${url.pathname}`, body);
+    if (verb === 'confirm') {
+      // 호스트는 휴대폰이 보낸 글이 아니라 서명한 요청에서 읽는다.
+      const host = requests.hostOfRequest(requestId);
+      if (host === undefined) return send(res, 404);
+      auth.db.confirmHost(host, auth.clock.now());
+      return send(res, 204);
+    }
+    send(res, RESULT_STATUS[requests.dismiss(requestId, verb)]);
   };
 }

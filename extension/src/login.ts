@@ -7,6 +7,7 @@ import {
   type LoginStatus,
   type RequestBundle,
   type SealedAnswer,
+  type SignedRequest,
   type StatusReason,
 } from '@passknock/protocol';
 import type { DeviceKey } from '@passknock/protocol/keystore';
@@ -24,9 +25,10 @@ export interface LoginDeps {
 }
 
 interface Active {
+  expiresAt: number;
   tab?: DedicatedTab;
   /** 이 요청의 임시 키는 여기(메모리)에만 있다. */
-  signed?: { bundle: RequestBundle; privateKey: CryptoKey };
+  signed?: { request: SignedRequest; privateKey: CryptoKey };
   answering: boolean;
   cancelExpiry: () => void;
 }
@@ -40,23 +42,64 @@ const sameDocument = (view: PageView | undefined, bundle: RequestBundle): boolea
 
 export function createLogins(deps: LoginDeps) {
   const active = new Map<string, Active>();
+  /** 끝낸 요청의 알림. 끊긴 사이에 잃었을 수 있어 만료까지 다시 보낸다. */
+  const ended = new Map<string, { message: ExtensionMessage; expiresAt: number }>();
 
-  function report(requestId: string, status: LoginStatus, reason?: StatusReason): void {
-    deps.send({ v: PROTOCOL_VERSION, type: 'login.status', requestId, status, ...(reason && { reason }) });
+  const statusOf = (requestId: string, status: LoginStatus, reason?: StatusReason): ExtensionMessage => ({
+    v: PROTOCOL_VERSION,
+    type: 'login.status',
+    requestId,
+    status,
+    ...(reason && { reason }),
+  });
+
+  function forgetExpired(): void {
+    for (const [requestId, { expiresAt }] of ended) {
+      if (expiresAt <= deps.now()) ended.delete(requestId);
+    }
+  }
+
+  function take(requestId: string): Active | undefined {
+    const login = active.get(requestId);
+    active.delete(requestId);
+    login?.cancelExpiry();
+    return login;
   }
 
   /** 탭을 닫고 끝 상태를 알린다. 이미 끝난 요청이면 아무것도 하지 않는다. */
   async function finish(requestId: string, login: Active, status: LoginStatus, reason?: StatusReason) {
     if (active.get(requestId) !== login) return;
-    active.delete(requestId);
-    login.cancelExpiry();
+    take(requestId);
+    const message = statusOf(requestId, status, reason);
+    forgetExpired();
+    ended.set(requestId, { message, expiresAt: login.expiresAt });
     await login.tab?.close();
-    report(requestId, status, reason);
+    deps.send(message);
+  }
+
+  /** 서버 쪽에서 끝났다. 알릴 것 없이 탭만 닫는다. */
+  async function cancel(requestId: string): Promise<void> {
+    await take(requestId)?.tab?.close();
+  }
+
+  /** 아직 기억하는 요청. 서버는 여기 없는 요청을 키를 잃은 것으로 본다. */
+  function holding(): string[] {
+    forgetExpired();
+    return [...active.keys(), ...ended.keys()];
+  }
+
+  /** 다시 붙었다. 끊긴 사이에 못 닿았을 수 있는 것을 다시 보낸다. */
+  function resend(): void {
+    forgetExpired();
+    for (const { signed, answering } of active.values()) {
+      if (signed && !answering) deps.send({ v: PROTOCOL_VERSION, type: 'login.request', request: signed.request });
+    }
+    for (const { message } of ended.values()) deps.send(message);
   }
 
   async function open({ requestId, url, expiresAt }: { requestId: string; url: string; expiresAt: number }) {
     if (active.has(requestId)) return;
-    const login: Active = { answering: false, cancelExpiry: () => {} };
+    const login: Active = { expiresAt, answering: false, cancelExpiry: () => {} };
     active.set(requestId, login);
     login.cancelExpiry = deps.after(expiresAt - deps.now(), () => void finish(requestId, login, 'expired'));
     try {
@@ -81,7 +124,7 @@ export function createLogins(deps: LoginDeps) {
       };
       const request = await signRequest(bundle, await deps.deviceKey());
       if (active.get(requestId) !== login) return;
-      login.signed = { bundle, privateKey: ephemeral.privateKey };
+      login.signed = { request, privateKey: ephemeral.privateKey };
       deps.send({ v: PROTOCOL_VERSION, type: 'login.request', request });
     } catch {
       await finish(requestId, login, 'failed');
@@ -91,11 +134,14 @@ export function createLogins(deps: LoginDeps) {
   async function answer(requestId: string, sealed: SealedAnswer) {
     const login = active.get(requestId);
     // 서비스 워커가 꺼졌다 켜지면 임시 키가 없다.
-    if (!login) return report(requestId, 'failed');
+    if (!login) {
+      if (!ended.has(requestId)) deps.send(statusOf(requestId, 'failed'));
+      return;
+    }
     const { signed, tab } = login;
     if (!signed || !tab || login.answering) return;
     login.answering = true;
-    const { bundle } = signed;
+    const { bundle } = signed.request;
     try {
       const phonePublicKey = await deps.pinnedPublicKey(sealed.signerId);
       if (!phonePublicKey) return await finish(requestId, login, 'failed');
@@ -118,11 +164,5 @@ export function createLogins(deps: LoginDeps) {
     }
   }
 
-  /** 서버가 끝낸 요청. 탭을 닫는다. */
-  async function cancel(requestId: string) {
-    const login = active.get(requestId);
-    if (login) await finish(requestId, login, 'failed');
-  }
-
-  return { open, answer, cancel };
+  return { open, answer, cancel, holding, resend };
 }

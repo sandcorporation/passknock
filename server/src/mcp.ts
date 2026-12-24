@@ -20,6 +20,11 @@ function result(state: LoginState | undefined) {
 
 const REVOKED = { isError: true, content: [{ type: 'text' as const, text: 'revoked token' }] };
 
+const OUTCOME =
+  '"submitted" does not mean the login succeeded: reload your own tab and check. ' +
+  'reason: cooldown (the user declined this host recently), closed (the user dismissed it, maybe after signing in on the PC), ' +
+  'busy (another request is open), rate_limited, cancelled.';
+
 function mcpServer(agentId: string, db: Database, requests: LoginRequests): McpServer {
   // 본문을 받는 사이에 폐기할 수 있어 도구를 부를 때 다시 본다.
   const revoked = () => db.agentName(agentId) === undefined;
@@ -27,20 +32,26 @@ function mcpServer(agentId: string, db: Database, requests: LoginRequests): McpS
   server.registerTool(
     'request_login',
     {
-      description:
-        'Ask the user to sign in to a site from their phone. Returns a request id right away. Never ask the user for the password in chat.',
-      inputSchema: { url: z.url({ protocol: /^https?$/ }) },
+      description: `Ask the user to sign in to a site from their phone. Returns a request id right away; then call wait_login. Never ask the user for the password in chat. "pc" picks a PC by its extension device id. ${OUTCOME}`,
+      inputSchema: { url: z.url({ protocol: /^https?$/ }), pc: z.string().optional() },
     },
-    ({ url }) => (revoked() ? REVOKED : result(requests.create(agentId, url))),
+    ({ url, pc }) => (revoked() ? REVOKED : result(requests.create(agentId, url, pc))),
   );
   server.registerTool(
     'wait_login',
     {
-      description:
-        'Wait up to 50 seconds for a login request to change. "submitted" does not mean the login succeeded: reload your own tab and check.',
+      description: `Wait up to 50 seconds for a login request to change. ${OUTCOME}`,
       inputSchema: { id: z.string() },
     },
     async ({ id }) => (revoked() ? REVOKED : result(await requests.wait(agentId, id, WAIT_MS))),
+  );
+  server.registerTool(
+    'cancel_login',
+    {
+      description: 'Cancel a login request you made. The dedicated tab on the PC is closed.',
+      inputSchema: { id: z.string() },
+    },
+    ({ id }) => (revoked() ? REVOKED : result(requests.cancel(agentId, id))),
   );
   return server;
 }

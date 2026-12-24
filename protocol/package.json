@@ -4,9 +4,11 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./domain": "./src/domain.ts",
     "./keystore": "./src/keystore.ts"
   },
   "dependencies": {
+    "tldts": "^7.6.10",
     "zod": "^4.6.7"
   }
 }

@@ -1,17 +1,19 @@
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import { Database } from '@passknock/server/db';
 import { createToken, connectAgent, expect, test } from './fixtures.ts';
 
 const NEW_CODE_COMMAND = fileURLToPath(new URL('../server/src/new-install-code.ts', import.meta.url));
 
 test('화면에서 만든 토큰을 폐기하면 401 이고 전용 탭이 닫히며 기록이 남는다', async ({ stack }) => {
-  const { context, phone, server, site } = stack;
+  const { context, phone, server } = stack;
+  const { url, host } = stack.address();
   await phone.goto(server.url);
   const token = await createToken(phone, 'revoked-agent');
   const agent = await connectAgent(server.url, token);
   const opened = context.waitForEvent('page');
-  await agent.callTool({ name: 'request_login', arguments: { url: `${site.origin}/a/?next=secret` } });
+  await agent.callTool({ name: 'request_login', arguments: { url: `${url}?next=secret` } });
   const closed = (await opened).waitForEvent('close');
   await agent.close();
 
@@ -24,8 +26,8 @@ test('화면에서 만든 토큰을 폐기하면 401 이고 전용 탭이 닫히
   expect((await fetch(new URL('/mcp', server.url), { method: 'POST', headers, body: '{}' })).status).toBe(401);
 
   await phone.getByRole('button', { name: '기록' }).click();
-  const entry = phone.getByRole('listitem').filter({ hasText: 'revoked-agent · 실패' });
-  await expect(entry).toContainText(new URL(site.origin).host);
+  const entry = phone.getByRole('listitem').filter({ hasText: host });
+  await expect(entry).toContainText('revoked-agent · 실패');
   await expect(entry).not.toContainText('secret');
 });
 
@@ -58,4 +60,34 @@ test('마지막 휴대폰은 한 번 확인하고 폐기하며 새 설치 코드
   // 같은 키라 확장이 고정해 둔 것은 그대로다.
   await expect(phone.getByText('대기 중인 요청이 없습니다')).toBeVisible();
   await expect(phone.getByRole('button', { name: '기기' })).toBeVisible();
+});
+
+test('폐기한 확장은 다시 붙기를 멈추고, 다시 짝지으면 붙는다', async ({ stack }) => {
+  const { context, phone, server, databasePath, keys } = stack;
+  const [worker] = context.serviceWorkers();
+  const page = await context.newPage();
+  await page.goto(`chrome-extension://${new URL(worker!.url()).host}/manifest.json`);
+
+  await phone.goto(server.url);
+  await phone.getByRole('button', { name: '기기' }).click();
+  const listed = phone.getByRole('listitem').filter({ hasText: '확장' });
+  await listed.getByRole('button', { name: '폐기' }).click();
+  await expect(listed).toHaveCount(0);
+  // 거절을 저장해 두어 서비스 워커가 다시 켜져도 붙지 않는다.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const check = () => void chrome.storage.local.get('rejected').then(({ rejected }) => rejected && resolve());
+        chrome.storage.onChanged.addListener(check);
+        check();
+      }),
+  );
+
+  const db = new Database(databasePath);
+  const { id } = await db.addDevice('extension', keys.extension.publicKey, Date.now());
+  db.close();
+  const from = server.logs.length;
+  await page.evaluate(() => chrome.storage.local.remove('rejected'));
+  await server.logged(`extension connected ${id}`, from);
+  await page.close();
 });

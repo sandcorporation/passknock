@@ -41,14 +41,20 @@ async function handle(sessions: Set<string>, req: IncomingMessage, res: ServerRe
     .end(session && sessions.has(session) ? page('<h1>로그인됨</h1>') : LOGIN);
 }
 
-export async function startSite(): Promise<{ origin: string; close(): Promise<void> }> {
+export interface Site {
+  /** 호스트만 다른 주소. 크롬은 `*.localhost` 를 루프백으로 푼다. */
+  origin(host: string): string;
+  close(): Promise<void>;
+}
+
+export async function startSite(): Promise<Site> {
   const sessions = new Set<string>();
   const server = createServer((req, res) => {
     handle(sessions, req, res).catch(() => res.destroy());
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
-    origin: `http://localhost:${(server.address() as AddressInfo).port}`,
+    origin: (host) => new URL(`http://${host}:${(server.address() as AddressInfo).port}`).origin,
     close: () =>
       new Promise((resolve) => {
         server.close(() => resolve());

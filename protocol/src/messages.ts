@@ -6,20 +6,32 @@ import { PROTOCOL_VERSION } from './version.ts';
 
 const v = z.literal(PROTOCOL_VERSION);
 
+/** 서버가 확장의 서명을 받지 않거나 폐기하며 닫는 웹소켓 코드. 확장은 다시 짝지을 때까지 붙지 않는다. */
+export const SOCKET_REJECTED = 4001;
+
 /** 서버 → 확장 */
 export const ServerMessage = z.discriminatedUnion('type', [
   z.object({ v, type: z.literal('challenge'), nonce: z.string() }),
   z.object({ v, type: z.literal('ready') }),
   z.object({ v, type: z.literal('login.open'), requestId: z.string(), url: z.string(), expiresAt: z.number() }),
   z.object({ v, type: z.literal('login.answer'), requestId: z.string(), answer: SealedAnswer }),
-  /** 서버가 요청을 끝냈다. 전용 탭을 닫는다. */
+  /** 서버 쪽에서 끝난 요청. 확장은 전용 탭을 닫는다. */
   z.object({ v, type: z.literal('login.cancel'), requestId: z.string() }),
+  z.object({ v, type: z.literal('pong') }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;
 
 /** 확장 → 서버 */
 export const ExtensionMessage = z.discriminatedUnion('type', [
-  z.object({ v, type: z.literal('auth'), deviceId: z.string(), signature: z.string() }),
+  z.object({
+    v,
+    type: z.literal('auth'),
+    deviceId: z.string(),
+    signature: z.string(),
+    /** 아직 기억하는 요청. 여기 없는 이 확장의 요청은 키를 잃은 것이다. */
+    holding: z.array(z.string()),
+  }),
+  z.object({ v, type: z.literal('ping') }),
   z.object({ v, type: z.literal('login.request'), request: SignedRequest }),
   z.object({
     v,
@@ -40,7 +52,12 @@ export const PhoneRegistration = z.strictObject({
 export type PhoneRegistration = z.infer<typeof PhoneRegistration>;
 
 /** GET /api/requests */
-export const PendingRequests = z.object({ v, requests: z.array(SignedRequest) });
+export const PendingRequests = z.object({
+  v,
+  requests: z.array(SignedRequest),
+  /** 위 요청들의 호스트 가운데 휴대폰에서 확인한 적이 있는 것 */
+  knownHosts: z.array(z.string()),
+});
 export type PendingRequests = z.infer<typeof PendingRequests>;
 
 const DeviceInfo = z.object({ id: z.string(), kind: z.enum(['phone', 'extension']), createdAt: z.number() });
