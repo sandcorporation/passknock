@@ -69,8 +69,6 @@ The log shows `Public address:`, a QR code of that address and `Install code:`. 
 
 ## Without an address (Tailscale)
 
-**Being tested**: Funnel has not yet been checked with a real Tailscale account.
-
 [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) gives the server an `https` address. The phone does not need the Tailscale app. You need a Tailscale account and Docker Compose 2.18.0 or later (`docker compose version`). Older versions silently ignore the setting that closes port 8080.
 
 ```bash
@@ -100,7 +98,7 @@ docker compose logs -f passknock
 
 1. Open the link on the `Log in to Tailscale to get an address:` line and sign in.
 2. If `Waiting for Tailscale: turn on` appears, open the page it names and turn that on.
-3. `Public address:`, a QR code and `Install code:` appear. The address can take up to 10 minutes to show up in DNS.
+3. `Public address:`, a QR code and `Install code:` appear. The address can take up to 10 minutes to show up in DNS. Opening it for the first time can take about 20 seconds while the certificate is issued.
 4. In the Tailscale admin console, under Machines, choose Disable key expiry for `passknock`. Otherwise the key expires after 180 days and the address stops working.
 
 If the key has expired, sign in again with the link this prints, then restart the server. The server does not tell you when the key expires while it is running.

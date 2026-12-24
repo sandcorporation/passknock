@@ -69,8 +69,6 @@ docker compose logs passknock
 
 ## 주소가 없음(Tailscale)
 
-**시험 중**: Funnel 은 실제 Tailscale 계정으로 아직 확인하지 않았다.
-
 [Tailscale Funnel](https://tailscale.com/kb/1223/funnel) 이 서버에 `https` 주소를 준다. 휴대폰에는 Tailscale 앱이 필요 없다. Tailscale 계정과 Docker Compose 2.18.0 이상(`docker compose version`)이 필요하다. 그 아래 버전은 8080 포트를 닫는 설정을 말없이 무시한다.
 
 ```bash
@@ -100,7 +98,7 @@ docker compose logs -f passknock
 
 1. `Log in to Tailscale to get an address:` 줄의 링크를 열어 로그인한다.
 2. `Waiting for Tailscale: turn on` 이 나오면 거기 적힌 화면을 열어 켠다.
-3. `Public address:`, QR, `Install code:` 가 나온다. 주소가 DNS 에 오르기까지 최대 10분 걸린다.
+3. `Public address:`, QR, `Install code:` 가 나온다. 주소가 DNS 에 오르기까지 최대 10분 걸린다. 처음 열 때는 인증서를 받느라 20초쯤 걸릴 수 있다.
 4. Tailscale 관리 콘솔의 Machines 에서 `passknock` 의 Disable key expiry 를 고른다. 그러지 않으면 180일 뒤 키가 만료돼 주소가 끊긴다.
 
 키가 만료됐으면 아래 명령이 내는 링크로 다시 로그인하고 서버를 다시 띄운다. 실행 중에 만료되면 서버는 알리지 않는다.
