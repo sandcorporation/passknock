@@ -10,11 +10,25 @@
       label { display: block; margin: 16px 0 4px; }
       input, button { box-sizing: border-box; width: 100%; font: inherit; padding: 12px; }
       button { margin-top: 24px; }
+      [hidden] { display: none; }
+      nav { display: flex; gap: 8px; margin-bottom: 24px; }
+      nav button { margin: 0; padding: 8px; }
+      nav button[aria-current] { font-weight: 700; }
+      ul { list-style: none; margin: 24px 0 0; padding: 0; }
+      li { border-top: 1px solid #ccc; padding: 12px 0; overflow-wrap: anywhere; }
+      li button { margin-top: 8px; }
     </style>
   </head>
   <body>
+    <nav hidden>
+      <button type="button" data-tab="pending" aria-current>대기</button>
+      <button type="button" data-tab="devices">기기</button>
+      <button type="button" data-tab="tokens">토큰</button>
+      <button type="button" data-tab="history">기록</button>
+    </nav>
     <main id="app"></main>
     <p id="notice" role="status"></p>
+    <div id="screen"></div>
     <script type="module" src="/app.js"></script>
   </body>
 </html>

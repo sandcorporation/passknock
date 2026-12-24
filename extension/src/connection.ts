@@ -7,7 +7,7 @@ import {
 } from '@passknock/protocol';
 import type { DeviceKey } from '@passknock/protocol/keystore';
 
-export type LoginMessage = Extract<ServerMessage, { type: 'login.open' | 'login.answer' }>;
+export type LoginMessage = Extract<ServerMessage, { type: 'login.open' | 'login.answer' | 'login.cancel' }>;
 
 export interface Connection {
   send(message: ExtensionMessage): void;

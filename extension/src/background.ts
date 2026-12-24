@@ -20,7 +20,8 @@ const logins = createLogins({
 
 function onLogin(message: LoginMessage): void {
   if (message.type === 'login.open') void logins.open(message);
-  else void logins.answer(message.requestId, message.answer);
+  else if (message.type === 'login.answer') void logins.answer(message.requestId, message.answer);
+  else void logins.cancel(message.requestId);
 }
 
 async function reconnect(): Promise<void> {

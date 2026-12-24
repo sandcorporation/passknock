@@ -125,6 +125,14 @@ describe('전용 탭 로그인', () => {
     expect(last(run.sent)).toMatchObject({ status: 'expired' });
   });
 
+  it('서버가 끝낸 요청은 탭을 닫고 늦게 온 답을 넣지 않는다', async () => {
+    const run = await setup();
+    await run.logins.cancel('r1');
+    expect(run.tab.closed).toBe(true);
+    await answer(run);
+    expect(run.submitted).toEqual([]);
+  });
+
   it('임시 키가 없는 요청의 답은 failed 다', async () => {
     const run = await setup();
     const sealed = await sealAnswer(signedRequest(run.sent).bundle, { username: 'u', password: 'p' }, run.phone);

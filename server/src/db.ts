@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { deviceIdOf } from '@passknock/protocol';
+import { deviceIdOf, type HistoryEntry, type LoginStatus } from '@passknock/protocol';
 
 export type DeviceKind = 'phone' | 'extension';
 
@@ -8,6 +8,14 @@ export interface Device {
   kind: DeviceKind;
   publicKey: string;
 }
+
+export interface Listed {
+  id: string;
+  createdAt: number;
+}
+
+/** 기록은 최근 것만 남긴다. */
+export const HISTORY_LIMIT = 1_000;
 
 const SCHEMA = `
   PRAGMA journal_mode = WAL;
@@ -20,8 +28,16 @@ const SCHEMA = `
   );
   CREATE TABLE IF NOT EXISTS agent_tokens (
     id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
     token_hash TEXT NOT NULL UNIQUE,
     created_at INTEGER NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS history (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    ended_at INTEGER NOT NULL,
+    agent TEXT NOT NULL,
+    host TEXT NOT NULL,
+    status TEXT NOT NULL
   );
   CREATE TABLE IF NOT EXISTS api_nonces (
     nonce TEXT PRIMARY KEY,
@@ -97,8 +113,59 @@ export class Database {
     return { id: row.id as string, kind: row.kind as DeviceKind, publicKey: row.public_key as string };
   }
 
-  addAgentToken(id: string, tokenHash: string, now: number): void {
-    this.#db.prepare('INSERT INTO agent_tokens (id, token_hash, created_at) VALUES (?, ?, ?)').run(id, tokenHash, now);
+  devices(): (Listed & { kind: DeviceKind })[] {
+    return this.#db
+      .prepare('SELECT id, kind, created_at FROM devices ORDER BY created_at, id')
+      .all()
+      .map((row) => ({ id: row.id as string, kind: row.kind as DeviceKind, createdAt: row.created_at as number }));
+  }
+
+  /** 있던 것을 지웠으면 참 */
+  deleteDevice(id: string): boolean {
+    return this.#db.prepare('DELETE FROM devices WHERE id = ?').run(id).changes === 1;
+  }
+
+  addAgentToken(id: string, name: string, tokenHash: string, now: number): void {
+    this.#db
+      .prepare('INSERT INTO agent_tokens (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)')
+      .run(id, name, tokenHash, now);
+  }
+
+  agentTokens(): (Listed & { name: string })[] {
+    return this.#db
+      .prepare('SELECT id, name, created_at FROM agent_tokens ORDER BY created_at, id')
+      .all()
+      .map((row) => ({ id: row.id as string, name: row.name as string, createdAt: row.created_at as number }));
+  }
+
+  /** 폐기한 토큰이면 undefined */
+  agentName(id: string): string | undefined {
+    const row = this.#db.prepare('SELECT name FROM agent_tokens WHERE id = ?').get(id);
+    return row?.name as string | undefined;
+  }
+
+  deleteAgentToken(id: string): void {
+    this.#db.prepare('DELETE FROM agent_tokens WHERE id = ?').run(id);
+  }
+
+  addHistory({ endedAt, agent, host, status }: HistoryEntry): void {
+    this.#db
+      .prepare('INSERT INTO history (ended_at, agent, host, status) VALUES (?, ?, ?, ?)')
+      .run(endedAt, agent, host, status);
+    this.#db.prepare('DELETE FROM history WHERE id <= (SELECT max(id) FROM history) - ?').run(HISTORY_LIMIT);
+  }
+
+  /** 최근 것부터 */
+  history(): HistoryEntry[] {
+    return this.#db
+      .prepare('SELECT ended_at, agent, host, status FROM history ORDER BY id DESC')
+      .all()
+      .map((row) => ({
+        endedAt: row.ended_at as number,
+        agent: row.agent as string,
+        host: row.host as string,
+        status: row.status as LoginStatus,
+      }));
   }
 
   agentByTokenHash(tokenHash: string): string | undefined {

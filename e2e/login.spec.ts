@@ -34,6 +34,10 @@ test('request_login 에서 휴대폰 입력을 거쳐 AI 탭이 로그인된다'
   await aiTab.reload();
   await expect(aiTab.getByRole('heading')).toHaveText('로그인됨');
 
+  await phone.getByRole('button', { name: '기록' }).click();
+  const entry = phone.getByRole('listitem').filter({ hasText: 'e2e-agent · 제출' }).first();
+  await expect(entry).toContainText(new URL(site.origin).host);
+
   // 서명 키는 확장에서도 휴대폰에서도 꺼낼 수 없다.
   expect([keys.extension.extractable, keys.phone.extractable]).toEqual([false, false]);
 
@@ -42,7 +46,7 @@ test('request_login 에서 휴대폰 입력을 거쳐 AI 탭이 로그인된다'
     ['', '-wal'].map((suffix) => readFile(stack.databasePath + suffix, 'latin1').catch(() => '')),
   );
   const written = [...stored, ...server.logs].join('\n');
-  for (const secret of [MARK.username, MARK.password, ciphertext]) expect(written).not.toContain(secret);
+  for (const secret of [MARK.username, MARK.password, ciphertext, stack.token]) expect(written).not.toContain(secret);
   // 설치 코드는 서버가 시작할 때 낸 로그 줄에만 있고 DB 에는 없다.
   expect(stored.join()).not.toContain(stack.installCode);
 });

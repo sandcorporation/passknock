@@ -10,6 +10,7 @@ export interface ExtensionGateway {
   connected(): string | undefined;
   open(extensionId: string, login: { requestId: string; url: string; expiresAt: number }): boolean;
   answer(extensionId: string, requestId: string, answer: SealedAnswer): boolean;
+  cancel(extensionId: string, requestId: string): void;
 }
 
 export interface LoginState {
@@ -18,9 +19,20 @@ export interface LoginState {
   reason?: StatusReason;
 }
 
+/** 끝난 요청. 기록에 남길 것만 담는다. */
+export interface Ended {
+  agentId: string;
+  /** 주소의 호스트. 경로와 질의는 넣지 않는다. */
+  host: string;
+  status: LoginStatus;
+}
+
 interface LoginRequest extends LoginState {
   agentId: string;
+  host: string;
   extensionId?: string;
+  /** 답한 휴대폰 */
+  phoneId?: string;
   expiresAt: number;
   signed?: SignedRequest;
   answered: boolean;
@@ -36,16 +48,19 @@ export class LoginRequests {
   readonly #listeners = new Set<(stop?: boolean) => void>();
   readonly #clock: Clock;
   readonly #gateway: ExtensionGateway;
+  readonly #ended: (request: Ended) => void;
 
-  constructor(clock: Clock, gateway: ExtensionGateway) {
+  constructor(clock: Clock, gateway: ExtensionGateway, ended: (request: Ended) => void = () => {}) {
     this.#clock = clock;
     this.#gateway = gateway;
+    this.#ended = ended;
   }
 
   create(agentId: string, url: string): LoginState {
     const request: LoginRequest = {
       id: randomUUID(),
       agentId,
+      host: new URL(url).host,
       status: 'pending',
       expiresAt: this.#clock.now() + REQUEST_TTL_MS,
       answered: false,
@@ -79,6 +94,8 @@ export class LoginRequests {
     if (!request || request.signed || signed.signerId !== extensionId) return;
     if (signed.bundle.expiresAt !== request.expiresAt) return;
     request.signed = signed;
+    // 이동이 끝난 문서의 출처가 값을 넣는 곳이다.
+    request.host = URL.parse(signed.bundle.origin)?.host || request.host;
     this.#changed();
   }
 
@@ -94,24 +111,39 @@ export class LoginRequests {
     );
   }
 
-  async waitPending(timeoutMs: number): Promise<SignedRequest[]> {
-    await this.#until(() => this.pending().length > 0, timeoutMs);
+  /** `stop` 은 기다리는 쪽이 더 기다릴 수 없게 됐는지다. 상태가 바뀔 때마다 본다. */
+  async waitPending(timeoutMs: number, stop: () => boolean = () => false): Promise<SignedRequest[]> {
+    await this.#until(() => stop() || this.pending().length > 0, timeoutMs);
     return this.pending();
   }
 
   /** 암호문은 확장에 넘기고 버린다. 여기에 담아 두지 않는다. */
-  answer(answer: SealedAnswer): AnswerResult {
+  answer(answer: SealedAnswer, phoneId: string): AnswerResult {
     const request = this.#requests.get(answer.requestId);
     if (!request?.signed || !request.extensionId) return 'unknown';
     if (request.answered) return 'duplicate';
     if (isFinal(request.status)) return 'unknown';
     request.answered = true;
+    request.phoneId = phoneId;
     if (!this.#gateway.answer(request.extensionId, request.id, answer)) {
       this.#settle(request, 'pc_offline');
       return 'pc_offline';
     }
     this.#changed();
     return 'accepted';
+  }
+
+  /**
+   * 폐기에 걸린 진행 중 요청을 failed 로 끝내고 확장에 탭을 닫게 한다.
+   * 긴 대기는 걸린 요청이 없어도 조건을 다시 본다.
+   */
+  cancelWhere(revoked: (request: { agentId: string; extensionId?: string; phoneId?: string }) => boolean): void {
+    for (const request of this.#requests.values()) {
+      if (isFinal(request.status) || !revoked(request)) continue;
+      this.#settle(request, 'failed');
+      if (request.extensionId) this.#gateway.cancel(request.extensionId, request.id);
+    }
+    this.#changed();
   }
 
   close(): void {
@@ -133,6 +165,7 @@ export class LoginRequests {
     if (isFinal(status)) {
       request.cancelExpiry();
       delete request.signed;
+      this.#ended({ agentId: request.agentId, host: request.host, status });
     }
     this.#changed();
   }

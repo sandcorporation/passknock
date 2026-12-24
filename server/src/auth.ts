@@ -7,10 +7,10 @@ import type { Database, Device, DeviceKind } from './db.ts';
 export const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
 
 /** 토큰 값은 만들 때 한 번만 돌려주고 DB 에는 해시만 둔다. */
-export function createAgentToken(db: Database, now: number): { id: string; token: string } {
+export function createAgentToken(db: Database, name: string, now: number): { id: string; token: string } {
   const id = randomBytes(12).toString('base64url');
   const token = `pk_${randomBytes(32).toString('base64url')}`;
-  db.addAgentToken(id, hashToken(token), now);
+  db.addAgentToken(id, name, hashToken(token), now);
   return { id, token };
 }
 
@@ -47,6 +47,8 @@ export async function authenticateApiCall(
 
   const bytes = await apiSigningBytes({ audience, method: call.method, path: call.path, time, nonce, body: call.body });
   if (!(await verify(device.publicKey, header(API_HEADERS.signature), bytes))) return undefined;
+  // 검증하는 사이에 폐기했으면 받지 않는다.
+  if (!db.device(device.id)) return undefined;
 
   // 서명이 맞은 호출만 nonce 를 적는다. 시각 창이 지나면 시각 검사가 대신 막는다.
   return db.useNonce(`${device.id}:${nonce}`, time + API_SKEW_MS, now) ? device : undefined;
@@ -59,5 +61,6 @@ export async function authenticateSocket(
   const device = db.device(auth.deviceId);
   if (device?.kind !== 'extension') return undefined;
   const ok = await verify(device.publicKey, auth.signature, socketAuthBytes(audience, auth.nonce));
-  return ok ? device : undefined;
+  // 검증하는 사이에 폐기했으면 받지 않는다.
+  return ok && db.device(device.id) ? device : undefined;
 }

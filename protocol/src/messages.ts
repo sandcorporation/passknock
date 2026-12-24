@@ -12,6 +12,8 @@ export const ServerMessage = z.discriminatedUnion('type', [
   z.object({ v, type: z.literal('ready') }),
   z.object({ v, type: z.literal('login.open'), requestId: z.string(), url: z.string(), expiresAt: z.number() }),
   z.object({ v, type: z.literal('login.answer'), requestId: z.string(), answer: SealedAnswer }),
+  /** 서버가 요청을 끝냈다. 전용 탭을 닫는다. */
+  z.object({ v, type: z.literal('login.cancel'), requestId: z.string() }),
 ]);
 export type ServerMessage = z.infer<typeof ServerMessage>;
 
@@ -40,3 +42,34 @@ export type PhoneRegistration = z.infer<typeof PhoneRegistration>;
 /** GET /api/requests */
 export const PendingRequests = z.object({ v, requests: z.array(SignedRequest) });
 export type PendingRequests = z.infer<typeof PendingRequests>;
+
+const DeviceInfo = z.object({ id: z.string(), kind: z.enum(['phone', 'extension']), createdAt: z.number() });
+
+/** GET /api/devices */
+export const DeviceList = z.object({ v, devices: z.array(DeviceInfo) });
+export type DeviceList = z.infer<typeof DeviceList>;
+
+/** 에이전트 토큰의 이름 */
+const AgentName = z.string().trim().min(1).max(64);
+
+/** POST /api/tokens */
+export const TokenRequest = z.strictObject({ v, name: AgentName });
+export type TokenRequest = z.infer<typeof TokenRequest>;
+
+/** POST /api/tokens 의 답. 토큰 값은 여기서만 나간다. */
+export const CreatedToken = z.object({ v, id: z.string(), token: z.string() });
+export type CreatedToken = z.infer<typeof CreatedToken>;
+
+const TokenInfo = z.object({ id: z.string(), name: z.string(), createdAt: z.number() });
+
+/** GET /api/tokens */
+export const TokenList = z.object({ v, tokens: z.array(TokenInfo) });
+export type TokenList = z.infer<typeof TokenList>;
+
+/** 끝난 요청 한 줄. 주소의 경로와 질의는 담지 않는다. */
+export const HistoryEntry = z.object({ endedAt: z.number(), agent: z.string(), host: z.string(), status: LoginStatus });
+export type HistoryEntry = z.infer<typeof HistoryEntry>;
+
+/** GET /api/history. 최근 것부터. */
+export const History = z.object({ v, entries: z.array(HistoryEntry) });
+export type History = z.infer<typeof History>;

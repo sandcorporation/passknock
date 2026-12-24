@@ -303,6 +303,21 @@ describe('설치 코드로 휴대폰 등록', () => {
     await expect(isPhone(key)).resolves.toBe(false);
   });
 
+  it('로그인 세션만으로는 토큰을 만들거나 폐기하거나 기록을 보지 못한다', async () => {
+    const owner = await db.addDevice('phone', (await generateSigningKey()).publicKey, now);
+    db.addAgentToken('agent', 'laptop', 'hash', now);
+    const session = await loggedIn();
+    const create = { method: 'POST', body: JSON.stringify({ v: 1, name: 'x' }), origin: PUBLIC_URL };
+    const remove = { method: 'DELETE', origin: PUBLIC_URL };
+
+    expect((await session.request('/api/tokens', create)).status).toBe(401);
+    expect((await session.request('/api/tokens/agent', remove)).status).toBe(401);
+    expect((await session.request(`/api/devices/${owner.id}`, remove)).status).toBe(401);
+    expect((await session.request('/api/history')).status).toBe(401);
+    expect(db.agentTokens()).toHaveLength(1);
+    expect(db.hasPhone()).toBe(true);
+  });
+
   it('휴대폰이 이미 있고 낸 코드가 없으면 세션으로는 아무것도 못 더한다', async () => {
     await db.addDevice('phone', (await generateSigningKey()).publicKey, now);
     const key = await generateSigningKey();

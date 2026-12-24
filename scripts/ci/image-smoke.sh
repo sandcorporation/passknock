@@ -30,7 +30,7 @@ compose up -d "$build" --wait --wait-timeout 60
 test "$(compose exec -T passknock id -u)" != 0
 curl -fsS -o /dev/null "http://127.0.0.1:$port/"
 curl -fsS -o /dev/null "http://127.0.0.1:$port/app.js"
-in_app "db.addAgentToken('smoke', 'smoke', 0)"
+in_app "db.addAgentToken('smoke', 'smoke', 'smoke', 0)"
 before=$(compose ps -q passknock)
 compose up -d --no-build --force-recreate --wait --wait-timeout 60
 test "$(compose ps -q passknock)" != "$before"

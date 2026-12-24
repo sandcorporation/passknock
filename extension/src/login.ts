@@ -118,5 +118,11 @@ export function createLogins(deps: LoginDeps) {
     }
   }
 
-  return { open, answer };
+  /** 서버가 끝낸 요청. 탭을 닫는다. */
+  async function cancel(requestId: string) {
+    const login = active.get(requestId);
+    if (login) await finish(requestId, login, 'failed');
+  }
+
+  return { open, answer, cancel };
 }

@@ -18,7 +18,11 @@ function result(state: LoginState | undefined) {
   };
 }
 
-function mcpServer(agentId: string, requests: LoginRequests): McpServer {
+const REVOKED = { isError: true, content: [{ type: 'text' as const, text: 'revoked token' }] };
+
+function mcpServer(agentId: string, db: Database, requests: LoginRequests): McpServer {
+  // 본문을 받는 사이에 폐기할 수 있어 도구를 부를 때 다시 본다.
+  const revoked = () => db.agentName(agentId) === undefined;
   const server = new McpServer({ name: 'passknock', version: '0.1.0' });
   server.registerTool(
     'request_login',
@@ -27,7 +31,7 @@ function mcpServer(agentId: string, requests: LoginRequests): McpServer {
         'Ask the user to sign in to a site from their phone. Returns a request id right away. Never ask the user for the password in chat.',
       inputSchema: { url: z.url({ protocol: /^https?$/ }) },
     },
-    ({ url }) => result(requests.create(agentId, url)),
+    ({ url }) => (revoked() ? REVOKED : result(requests.create(agentId, url))),
   );
   server.registerTool(
     'wait_login',
@@ -36,7 +40,7 @@ function mcpServer(agentId: string, requests: LoginRequests): McpServer {
         'Wait up to 50 seconds for a login request to change. "submitted" does not mean the login succeeded: reload your own tab and check.',
       inputSchema: { id: z.string() },
     },
-    async ({ id }) => result(await requests.wait(agentId, id, WAIT_MS)),
+    async ({ id }) => (revoked() ? REVOKED : result(await requests.wait(agentId, id, WAIT_MS))),
   );
   return server;
 }
@@ -51,7 +55,7 @@ export function mcpHandler(db: Database, requests: LoginRequests) {
     }
     if (req.method !== 'POST') return send(res, 405);
 
-    const server = mcpServer(agentId, requests);
+    const server = mcpServer(agentId, db, requests);
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true });
     res.on('close', () => {
       void transport.close();

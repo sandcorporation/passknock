@@ -43,6 +43,18 @@ export class ExtensionLink implements ExtensionGateway {
     return this.#send(extensionId, { v: PROTOCOL_VERSION, type: 'login.answer', requestId, answer });
   }
 
+  cancel(extensionId: string, requestId: string): void {
+    this.#send(extensionId, { v: PROTOCOL_VERSION, type: 'login.cancel', requestId });
+  }
+
+  /** 폐기한 확장. 지금부터 그 소켓의 말은 듣지 않는다. */
+  disconnect(deviceId: string): void {
+    const ws = this.#sockets.get(deviceId);
+    this.#sockets.delete(deviceId);
+    // 앞서 보낸 login.cancel 이 닿도록 닫는 절차를 밟는다.
+    ws?.close(1008);
+  }
+
   close(): void {
     for (const ws of this.#server.clients) ws.terminate();
     this.#sockets.clear();
@@ -74,7 +86,8 @@ export class ExtensionLink implements ExtensionGateway {
         this.#log(`extension connected ${deviceId}`);
         return;
       }
-      if (!deviceId) return ws.terminate();
+      // 폐기했거나 새 연결에 밀린 소켓
+      if (!deviceId || this.#sockets.get(deviceId) !== ws) return ws.terminate();
       if (message.type === 'login.request') this.#requests?.attach(deviceId, message.request);
       else this.#requests?.report(deviceId, message.requestId, message.status, message.reason);
     };

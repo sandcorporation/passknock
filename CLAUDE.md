@@ -6,7 +6,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 | 곳 | 내용 |
 |---|---|
 | `protocol/` | 메시지 형식(버전 `v`), 요청·답의 서명과 암호화, IndexedDB 키 보관소. 서버·확장·휴대폰 웹이 같이 쓴다 |
-| `server/src/` | `auth`(토큰·기기 서명) · `oidc`·`web-login`(로그인·휴대폰 등록) · `install-code` · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api` · `mcp` · `db` · `clock` |
+| `server/src/` | `auth`(토큰·기기 서명) · `oidc`·`web-login`(로그인·휴대폰 등록) · `install-code` · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api`·`manage-api`(기기·토큰·기록) · `revocation`(폐기) · `mcp` · `db` · `clock` |
 | `server/web/` | 휴대폰 웹 |
 | `extension/src/` | `login`(순서) · `tabs`(전용 탭) · `page/`(칸 찾기·입력) · `connection`(서버) · `browser`(시험용 경계) |
 | `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/` |

@@ -3,6 +3,7 @@ import { loadOrCreateDeviceKey, pinnedPublicKey, type DeviceKey } from '@passkno
 import { signedFetch } from './api.ts';
 import { enroll } from './enroll.ts';
 import { askValues } from './form.ts';
+import { tabBar } from './manage.ts';
 
 const root = document.querySelector<HTMLElement>('#app')!;
 const notice = document.querySelector<HTMLElement>('#notice')!;
@@ -24,18 +25,22 @@ async function answer(key: DeviceKey, bundle: RequestBundle): Promise<void> {
 async function run(): Promise<void> {
   const key = await loadOrCreateDeviceKey();
   const refused = new Set<string>();
+  const nav = document.querySelector('nav')!;
+  const tabs = tabBar(nav, [root, notice], document.querySelector<HTMLElement>('#screen')!, key);
   // 첫 조회는 바로 답을 받아 빈 상태를 보이고, 그 뒤로는 요청이 생길 때까지 서버가 붙든다.
   let path = '/api/requests';
   for (;;) {
     const response = await signedFetch(key, 'GET', path);
     path = '/api/requests?wait=1';
     if (response.status === 401) {
+      tabs.hide();
       notice.textContent = '등록되지 않은 기기';
       if (!(await enroll(root, notice, key.publicKey))) return;
       path = '/api/requests';
       continue;
     }
     if (!response.ok) throw new Error('api');
+    tabs.show();
     const { requests } = PendingRequests.parse(await response.json());
     const next = requests.find((r) => !refused.has(r.bundle.requestId));
     if (!next) {

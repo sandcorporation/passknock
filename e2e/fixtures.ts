@@ -6,7 +6,6 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { chromium, devices, expect, test as base, type BrowserContext, type Page } from '@playwright/test';
 import { deviceIdOf } from '@passknock/protocol';
-import { createAgentToken } from '@passknock/server/auth';
 import { Database } from '@passknock/server/db';
 import { startFakeOidc } from '../server/test/fake-oidc.ts';
 import { deviceKeyOf, pin, type BrowserDevice } from './devices.ts';
@@ -21,6 +20,8 @@ export interface Stack {
   databasePath: string;
   /** 첫 휴대폰이 쓴 설치 코드 */
   installCode: string;
+  /** 첫 휴대폰 화면에서 만든 에이전트 토큰 */
+  token: string;
   /** 확장이 올라간 브라우저. 여기에 연 탭이 AI 탭이다. */
   context: BrowserContext;
   phone: Page;
@@ -29,13 +30,23 @@ export interface Stack {
   mcp(tool: string, args: Record<string, string>): Promise<{ id: string; status: string; reason?: string }>;
 }
 
-async function connectAgent(serverUrl: string, token: string) {
+export async function connectAgent(serverUrl: string, token: string) {
   const client = new Client({ name: 'e2e', version: '0' });
   const transport = new StreamableHTTPClientTransport(new URL('/mcp', serverUrl), {
     requestInit: { headers: { authorization: `Bearer ${token}` } },
   });
   await client.connect(transport);
   return client;
+}
+
+/** 휴대폰 화면에서 에이전트 토큰을 만들고 대기 탭으로 돌아온다. */
+export async function createToken(phone: Page, name: string): Promise<string> {
+  await phone.getByRole('button', { name: '토큰' }).click();
+  await phone.getByLabel('에이전트 이름').fill(name);
+  await phone.getByRole('button', { name: '만들기' }).click();
+  const token = await phone.getByLabel('토큰', { exact: true }).inputValue();
+  await phone.getByRole('button', { name: '대기' }).click();
+  return token;
 }
 
 export const test = base.extend<object, { stack: Stack }>({
@@ -73,19 +84,20 @@ export const test = base.extend<object, { stack: Stack }>({
       const db = new Database(databasePath);
       const phoneDevice = { id: await deviceIdOf(keys.phone.publicKey), publicKey: keys.phone.publicKey };
       const extensionDevice = await db.addDevice('extension', keys.extension.publicKey, Date.now());
-      const { token } = createAgentToken(db, Date.now());
       db.close();
       await pin(phone, extensionDevice);
       await pin(worker, phoneDevice);
       await worker.evaluate((serverUrl) => chrome.storage.local.set({ serverUrl }), server.url);
       await server.logged(`extension connected ${extensionDevice.id}`);
 
+      const token = await createToken(phone, 'e2e-agent');
       const agent = await connectAgent(server.url, token);
       await use({
         server,
         site,
         databasePath,
         installCode,
+        token,
         context,
         phone,
         keys,

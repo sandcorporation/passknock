@@ -6,8 +6,10 @@ import type { Database } from './db.ts';
 import { EXTENSION_PATH, ExtensionLink } from './extension-link.ts';
 import { send } from './http.ts';
 import { MCP_PATH, mcpHandler } from './mcp.ts';
+import { manageApi } from './manage-api.ts';
 import { phoneApi } from './phone-api.ts';
 import { LoginRequests } from './requests.ts';
+import { revocation } from './revocation.ts';
 import { webFiles } from './static.ts';
 import { webLogin } from './web-login.ts';
 
@@ -29,11 +31,18 @@ export interface App {
 export function createApp({ db, publicUrl, oidc, clock = systemClock, log = () => {} }: AppOptions): App {
   const auth: DeviceAuth = { db, clock, audience: new URL(publicUrl).origin };
   const link = new ExtensionLink(auth, log);
-  const requests = new LoginRequests(clock, link);
+  const requests = new LoginRequests(clock, link, ({ agentId, host, status }) => {
+    // 만료 타이머에서도 불린다. 여기서 던지면 프로세스가 끝난다.
+    try {
+      db.addHistory({ endedAt: clock.now(), agent: db.agentName(agentId) ?? '', host, status });
+    } catch (error) {
+      log(`history write failed ${error instanceof Error ? error.name : 'unknown'}`);
+    }
+  });
   link.bind(requests);
 
   const mcp = mcpHandler(db, requests);
-  const api = phoneApi(auth, requests);
+  const api = phoneApi(auth, requests, manageApi(auth, revocation(db, requests, link)));
   const closing = new AbortController();
   const login = oidc && webLogin(auth, oidc, log, closing.signal);
 
