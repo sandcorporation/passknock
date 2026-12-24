@@ -206,6 +206,39 @@ Update the server first and the extension after it. If the server is too old for
 
 The database and notification keys are in the Compose volume `data` (`/data`). The Tailscale login is in the volume `tailscale-state`.
 
+### Automatic updates
+
+With `docker-compose.auto-update.yml`, an `updater` service pulls the image every 5 minutes and replaces the `passknock` service when there is a new one. It waits while a login request is open. Only the image is updated; changes to the compose files still take `git pull`.
+
+To turn it on, add the file to `COMPOSE_FILE` in `.env`. With Tailscale, append it to the line that is already there.
+
+Linux and macOS:
+
+```ini
+COMPOSE_FILE=docker-compose.yml:docker-compose.auto-update.yml
+```
+
+Windows:
+
+```ini
+COMPOSE_FILE=docker-compose.yml;docker-compose.auto-update.yml
+```
+
+Then run the three commands above. A server from before automatic updates cannot be asked whether it may be replaced, so this one update has to be done by hand. Keep settings in `.env`: a value set only in your shell is lost when the updater replaces the server.
+
+```bash
+docker compose logs -f updater
+```
+
+To turn it off, remove the file from `COMPOSE_FILE` and run:
+
+```bash
+docker compose up -d --wait --remove-orphans
+```
+
+> [!WARNING]
+> The updater uses the Docker socket (`/var/run/docker.sock`), which is the same as administrator access to the host. Whoever controls that container, or the files in this folder, controls the host. It also starts whatever image is published under the tag in `PASSKNOCK_IMAGE`, without asking you. It has no network and opens no port.
+
 ## OIDC
 
 Optional. With OIDC, registering a phone takes a login by an allowed user as well as the install code. Create a web client with a client secret at your provider.
@@ -234,6 +267,7 @@ Send the whole public address to `PASSKNOCK_HOST_PORT`. The proxy must pass the 
 | `PASSKNOCK_TAILSCALE_SOCKET` | The Tailscale socket the address is read from when `PASSKNOCK_PUBLIC_URL` is empty. `docker-compose.tailscale.yml` sets it |
 | `PASSKNOCK_HOST_PORT` | The port the server opens. 8080 when empty |
 | `PASSKNOCK_IMAGE` | The image to run. `ghcr.io/sandcorporation/passknock:latest` when empty |
+| `PASSKNOCK_UPDATE_INTERVAL` | Seconds between the updater's checks. 300 when empty |
 | `PASSKNOCK_DB` | Database file. `/data/passknock.db` in the image |
 | `PASSKNOCK_PORT` | The server process's port. 8080 in the image |
 
@@ -245,6 +279,8 @@ Send the whole public address to `PASSKNOCK_HOST_PORT`. The proxy must pass the 
 - `submitted` does not mean the login worked, so a wrong value can be saved if a site rejects it in a way passknock cannot see. Replace it with "Type it instead".
 - Nothing is saved when a site remembered the username, asked only for the password and no value was saved before.
 - The 10-minute pause for a denied host and the hourly count start over when the server restarts.
+- Automatic updates wait for login requests only. A phone or extension pairing in progress is cut; start it again.
+- Automatic updates have no rollback. If the new server does not start or does not answer, the updater leaves it alone: update it by hand.
 - Notifications need the server to reach the push service directly. It does not go through an HTTP proxy.
 - Captchas, passkeys, logins inside a cross-origin iframe and sites that keep the session only in `sessionStorage` do not work.
 

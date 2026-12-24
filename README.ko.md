@@ -206,6 +206,39 @@ docker compose up -d --wait
 
 DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다. Tailscale 로그인은 볼륨 `tailscale-state` 에 있다.
 
+### 자동 갱신
+
+`docker-compose.auto-update.yml` 을 겹치면 `updater` 서비스가 5분마다 이미지를 당기고, 새 것이 있으면 `passknock` 서비스를 바꾼다. 열린 로그인 요청이 있는 동안에는 기다린다. 바뀌는 것은 이미지뿐이고 compose 파일의 변경은 여전히 `git pull` 로 받는다.
+
+켜려면 `.env` 의 `COMPOSE_FILE` 에 그 파일을 더한다. Tailscale 을 쓰면 이미 있는 줄 끝에 붙인다.
+
+Linux·macOS:
+
+```ini
+COMPOSE_FILE=docker-compose.yml:docker-compose.auto-update.yml
+```
+
+Windows:
+
+```ini
+COMPOSE_FILE=docker-compose.yml;docker-compose.auto-update.yml
+```
+
+그다음 위의 세 명령을 친다. 자동 갱신이 없던 옛 판의 서버는 바꿔도 되는지 물을 수 없어 이번 한 번은 손으로 올려야 한다. 설정값은 `.env` 에 둔다. 셸에만 넣은 값은 `updater` 가 서버를 바꿀 때 빠진다.
+
+```bash
+docker compose logs -f updater
+```
+
+끄려면 `COMPOSE_FILE` 에서 그 파일을 빼고 친다.
+
+```bash
+docker compose up -d --wait --remove-orphans
+```
+
+> [!WARNING]
+> `updater` 는 도커 소켓(`/var/run/docker.sock`)을 쓴다. 호스트 관리자 권한과 같다. 그 컨테이너나 이 폴더의 파일을 다룰 수 있으면 호스트를 다룰 수 있다. `PASSKNOCK_IMAGE` 의 태그로 올라온 이미지는 묻지 않고 띄운다. 네트워크가 없고 포트를 열지 않는다.
+
 ## OIDC
 
 선택 사항이다. OIDC 를 쓰면 휴대폰을 등록할 때 설치 코드에 더해 허용한 사용자의 로그인이 필요하다. 제공자에 client secret 이 있는 웹 클라이언트를 만든다.
@@ -234,6 +267,7 @@ DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다. Tailscale 로그�
 | `PASSKNOCK_TAILSCALE_SOCKET` | `PASSKNOCK_PUBLIC_URL` 이 비면 주소를 읽는 Tailscale 소켓. `docker-compose.tailscale.yml` 이 정한다 |
 | `PASSKNOCK_HOST_PORT` | 서버가 여는 포트. 비우면 8080 |
 | `PASSKNOCK_IMAGE` | 쓸 이미지. 비우면 `ghcr.io/sandcorporation/passknock:latest` |
+| `PASSKNOCK_UPDATE_INTERVAL` | `updater` 가 새 이미지를 확인하는 간격(초). 비우면 300 |
 | `PASSKNOCK_DB` | DB 파일. 이미지에서는 `/data/passknock.db` |
 | `PASSKNOCK_PORT` | 서버 프로세스의 포트. 이미지에서는 8080 |
 
@@ -245,6 +279,8 @@ DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다. Tailscale 로그�
 - `submitted` 는 로그인 성공을 뜻하지 않아, 사이트가 알아볼 수 없게 거절하면 틀린 값이 저장될 수 있다. 「직접 입력」으로 바꾼다.
 - 사이트가 아이디를 기억해 비밀번호만 물었고 저장된 값도 없으면 저장하지 않는다.
 - 거절한 호스트의 10분 쉬기와 시간당 건수는 서버를 다시 띄우면 처음부터 센다.
+- 자동 갱신은 로그인 요청만 기다린다. 하던 휴대폰·확장 페어링은 끊기니 다시 한다.
+- 자동 갱신에는 되돌리기가 없다. 새 서버가 뜨지 않거나 답하지 않으면 `updater` 는 그대로 두니 손으로 올린다.
 - 알림은 서버가 푸시 서비스로 직접 나갈 수 있어야 간다. HTTP 프록시는 거치지 않는다.
 - 캡차, 패스키, 다른 출처의 iframe 안 로그인, `sessionStorage` 에만 세션을 두는 사이트는 되지 않는다.
 

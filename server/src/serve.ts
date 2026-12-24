@@ -22,6 +22,8 @@ export interface Serving {
   /** 아직 열지 않은 서버. 부른 쪽이 `listen` 한다. */
   server: Server;
   close: () => Promise<void>;
+  /** 열린 로그인 요청이 없으면 참이고 새 요청을 잠시 받지 않는다. 주소를 기다리는 동안에는 요청이 없어 참이다. */
+  pause: () => boolean;
 }
 
 const NEW_CODE_COMMAND = 'docker compose exec passknock passknock install-code';
@@ -95,6 +97,7 @@ export function serve({ config, db, log, clock = systemClock }: ServeOptions): S
 
   return {
     server,
+    pause: () => app?.requests.pause() ?? true,
     close() {
       closing.abort();
       if (app) return app.close();

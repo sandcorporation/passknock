@@ -24,6 +24,9 @@ describe('계획', () => {
     expect(plan(['server/src/app.ts'])).toEqual({ check: true, e2e: true, image: true });
     expect(plan(['extension/src/login.ts'])).toEqual({ check: true, e2e: true, image: false });
     expect(plan(['Dockerfile'])).toEqual({ check: true, e2e: false, image: true });
+    for (const file of ['docker-compose.auto-update.yml', 'auto-update/updater.sh', 'scripts/ci/update-smoke.ts']) {
+      expect(plan([file])).toEqual({ check: true, e2e: false, image: true });
+    }
     expect(plan(['extension/package.json']).image).toBe(true);
     expect(plan(['scripts/ci/sea-smoke.ts'])).toEqual({ check: true, e2e: false, image: false });
     expect(plan(['.github/workflows/pr-check.yml'])).toEqual({ check: true, e2e: true, image: true });

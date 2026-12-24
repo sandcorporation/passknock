@@ -9,7 +9,7 @@ export type Needs = Record<string, { result: string; outputs?: Record<string, st
 
 const DOCS = /\.md$|^(LICENSE|\.gitignore|\.gitattributes)$/;
 /** 이것만 바뀌면 e2e 를 건너뛴다. */
-const NOT_E2E = /^(Dockerfile|\.dockerignore|docker-compose(\.tailscale)?\.yml|tailscale\/serve\.json|\.env\.example|scripts\/ci\/image-smoke\.sh|scripts\/ci\/sea-smoke\.ts)$/;
+const NOT_E2E = /^(Dockerfile|\.dockerignore|docker-compose(\.tailscale|\.auto-update)?\.yml|tailscale\/serve\.json|auto-update\/updater\.sh|\.env\.example|scripts\/ci\/image-smoke\.sh|scripts\/ci\/update-smoke\.ts|scripts\/ci\/sea-smoke\.ts)$/;
 /** 이것만 바뀌면 이미지를 건너뛴다. 모르는 경로는 굽는다. */
 const NOT_IMAGE = /^(e2e\/(?!package\.json$)|extension\/(?!package\.json$)|[^/]+\/test\/|scripts\/ci\/sea-smoke\.ts$|eslint\.config\.js$|vitest\.config\.ts$)/;
 
