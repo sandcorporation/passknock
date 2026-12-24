@@ -1,6 +1,7 @@
 import { PendingRequests, sealAnswer, verifyRequest, type RequestBundle, type SignedRequest } from '@passknock/protocol';
 import { loadOrCreateDeviceKey, pinnedPublicKey, type DeviceKey } from '@passknock/protocol/keystore';
 import { signedFetch } from './api.ts';
+import { enroll } from './enroll.ts';
 import { askValues } from './form.ts';
 
 const root = document.querySelector<HTMLElement>('#app')!;
@@ -30,7 +31,9 @@ async function run(): Promise<void> {
     path = '/api/requests?wait=1';
     if (response.status === 401) {
       notice.textContent = '등록되지 않은 기기';
-      return;
+      if (!(await enroll(root, notice, key.publicKey))) return;
+      path = '/api/requests';
+      continue;
     }
     if (!response.ok) throw new Error('api');
     const { requests } = PendingRequests.parse(await response.json());

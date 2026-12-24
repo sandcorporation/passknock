@@ -1,6 +1,7 @@
 import { createServer, type Server } from 'node:http';
 import type { DeviceAuth } from './auth.ts';
 import { systemClock, type Clock } from './clock.ts';
+import type { OidcConfig } from './config.ts';
 import type { Database } from './db.ts';
 import { EXTENSION_PATH, ExtensionLink } from './extension-link.ts';
 import { send } from './http.ts';
@@ -8,10 +9,13 @@ import { MCP_PATH, mcpHandler } from './mcp.ts';
 import { phoneApi } from './phone-api.ts';
 import { LoginRequests } from './requests.ts';
 import { webFiles } from './static.ts';
+import { webLogin } from './web-login.ts';
 
 export interface AppOptions {
   db: Database;
   publicUrl: string;
+  /** 없으면 로그인과 휴대폰 등록 길이 열리지 않는다. */
+  oidc?: OidcConfig;
   clock?: Clock;
   log?: (line: string) => void;
 }
@@ -22,7 +26,7 @@ export interface App {
   close(): Promise<void>;
 }
 
-export function createApp({ db, publicUrl, clock = systemClock, log = () => {} }: AppOptions): App {
+export function createApp({ db, publicUrl, oidc, clock = systemClock, log = () => {} }: AppOptions): App {
   const auth: DeviceAuth = { db, clock, audience: new URL(publicUrl).origin };
   const link = new ExtensionLink(auth, log);
   const requests = new LoginRequests(clock, link);
@@ -30,12 +34,15 @@ export function createApp({ db, publicUrl, clock = systemClock, log = () => {} }
 
   const mcp = mcpHandler(db, requests);
   const api = phoneApi(auth, requests);
+  const closing = new AbortController();
+  const login = oidc && webLogin(auth, oidc, log, closing.signal);
 
   const server = createServer((req, res) => {
     const url = new URL(req.url ?? '/', auth.audience);
     const handle = async () => {
       if (url.pathname === MCP_PATH) return mcp(req, res);
       if (url.pathname.startsWith('/api/')) return api(req, res, url);
+      if (login && url.pathname.startsWith('/auth/')) return login(req, res, url);
       if (url.pathname === '/healthz') return send(res, 200);
       return webFiles(req, res, url);
     };
@@ -57,6 +64,7 @@ export function createApp({ db, publicUrl, clock = systemClock, log = () => {} }
     requests,
     close: () =>
       new Promise((resolve) => {
+        closing.abort();
         requests.close();
         link.close();
         server.close(() => resolve());

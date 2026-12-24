@@ -5,8 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { chromium, devices, expect, test as base, type BrowserContext, type Page } from '@playwright/test';
+import { deviceIdOf } from '@passknock/protocol';
 import { createAgentToken } from '@passknock/server/auth';
 import { Database } from '@passknock/server/db';
+import { startFakeOidc } from '../server/test/fake-oidc.ts';
 import { deviceKeyOf, pin, type BrowserDevice } from './devices.ts';
 import { startServer, type ServerProcess } from './server-process.ts';
 import { startSite } from './site/server.ts';
@@ -17,6 +19,8 @@ export interface Stack {
   server: ServerProcess;
   site: { origin: string };
   databasePath: string;
+  /** 첫 휴대폰이 쓴 설치 코드 */
+  installCode: string;
   /** 확장이 올라간 브라우저. 여기에 연 탭이 AI 탭이다. */
   context: BrowserContext;
   phone: Page;
@@ -42,7 +46,13 @@ export const test = base.extend<object, { stack: Stack }>({
       const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
       const databasePath = join(directory, 'passknock.db');
       const site = await startSite();
-      const server = await startServer(databasePath);
+      const oidc = await startFakeOidc();
+      const server = await startServer(databasePath, {
+        PASSKNOCK_OIDC_ISSUER: oidc.issuer,
+        PASSKNOCK_OIDC_CLIENT_ID: oidc.clientId,
+        PASSKNOCK_OIDC_CLIENT_SECRET: oidc.clientSecret,
+        PASSKNOCK_ALLOWED_USERS: oidc.user.sub,
+      });
       const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
         channel: 'chromium',
         args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
@@ -51,13 +61,17 @@ export const test = base.extend<object, { stack: Stack }>({
       const worker = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
       const phone = await (await phoneBrowser.newContext(devices['Pixel 7'])).newPage();
 
-      // 화면이 401 을 보였으면 휴대폰의 키가 만들어진 뒤다.
+      // 첫 휴대폰은 화면에서 로그인하고 서버가 낸 설치 코드로 등록한다.
+      const installCode = /설치 코드: (\S+)/.exec(server.logs.join('\n'))![1]!;
       await phone.goto(server.url);
-      await expect(phone.getByRole('status')).toHaveText('등록되지 않은 기기');
+      await phone.getByRole('button', { name: '로그인' }).click();
+      await phone.getByLabel('설치 코드').fill(installCode);
+      await phone.getByRole('button', { name: '등록' }).click();
+      await expect(phone.getByText('대기 중인 요청이 없습니다')).toBeVisible();
       const keys = { phone: await deviceKeyOf(phone), extension: await deviceKeyOf(worker) };
 
       const db = new Database(databasePath);
-      const phoneDevice = await db.addDevice('phone', keys.phone.publicKey, Date.now());
+      const phoneDevice = { id: await deviceIdOf(keys.phone.publicKey), publicKey: keys.phone.publicKey };
       const extensionDevice = await db.addDevice('extension', keys.extension.publicKey, Date.now());
       const { token } = createAgentToken(db, Date.now());
       db.close();
@@ -71,6 +85,7 @@ export const test = base.extend<object, { stack: Stack }>({
         server,
         site,
         databasePath,
+        installCode,
         context,
         phone,
         keys,
@@ -85,6 +100,7 @@ export const test = base.extend<object, { stack: Stack }>({
       await context.close();
       await server.stop();
       await site.close();
+      await oidc.close();
       await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     },
     { scope: 'worker', timeout: 10_000 },

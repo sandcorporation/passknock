@@ -29,10 +29,21 @@ export async function sign(privateKey: CryptoKey, data: Bytes): Promise<string> 
   return toBase64Url(await crypto.subtle.sign(SIGNATURE, privateKey, data));
 }
 
+const importVerifyKey = (publicKey: string) =>
+  crypto.subtle.importKey('raw', fromBase64Url(publicKey), SIGNING, false, ['verify']);
+
+/** 서명 검증에 쓸 수 있는 공개 키인지 */
+export async function isSigningPublicKey(publicKey: string): Promise<boolean> {
+  return importVerifyKey(publicKey).then(
+    () => true,
+    () => false,
+  );
+}
+
 /** 키나 서명의 모양이 깨진 것도 거짓이다. */
 export async function verify(publicKey: string, signature: string, data: Bytes): Promise<boolean> {
   try {
-    const key = await crypto.subtle.importKey('raw', fromBase64Url(publicKey), SIGNING, false, ['verify']);
+    const key = await importVerifyKey(publicKey);
     return await crypto.subtle.verify(SIGNATURE, key, fromBase64Url(signature), data);
   } catch {
     return false;

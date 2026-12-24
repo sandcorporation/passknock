@@ -23,11 +23,11 @@ export interface ServerProcess {
   stop(): Promise<void>;
 }
 
-export async function startServer(databasePath: string): Promise<ServerProcess> {
+export async function startServer(databasePath: string, env: Record<string, string>): Promise<ServerProcess> {
   const port = await freePort();
   const url = `http://localhost:${port}`;
   const child = spawn(process.execPath, [MAIN], {
-    env: { ...process.env, PASSKNOCK_PUBLIC_URL: url, PASSKNOCK_DB: databasePath, PASSKNOCK_PORT: String(port) },
+    env: { ...process.env, ...env, PASSKNOCK_PUBLIC_URL: url, PASSKNOCK_DB: databasePath, PASSKNOCK_PORT: String(port) },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const logs: string[] = [];

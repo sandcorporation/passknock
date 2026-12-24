@@ -43,4 +43,6 @@ test('request_login 에서 휴대폰 입력을 거쳐 AI 탭이 로그인된다'
   );
   const written = [...stored, ...server.logs].join('\n');
   for (const secret of [MARK.username, MARK.password, ciphertext]) expect(written).not.toContain(secret);
+  // 설치 코드는 서버가 시작할 때 낸 로그 줄에만 있고 DB 에는 없다.
+  expect(stored.join()).not.toContain(stack.installCode);
 });

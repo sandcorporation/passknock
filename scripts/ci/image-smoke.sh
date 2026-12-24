@@ -6,6 +6,9 @@ cd "$(dirname "$0")/../.."
 
 port=${PASSKNOCK_HOST_PORT:-18080}
 export PASSKNOCK_HOST_PORT=$port PASSKNOCK_PUBLIC_URL="http://localhost:$port"
+# 시작에 필요한 값만 채운다. 제공자에는 로그인할 때 닿는다.
+export PASSKNOCK_OIDC_ISSUER=https://id.example.com PASSKNOCK_OIDC_CLIENT_ID=smoke
+export PASSKNOCK_OIDC_CLIENT_SECRET=smoke PASSKNOCK_ALLOWED_USERS=smoke
 build=--no-build
 remove=()
 if [ -z "${PASSKNOCK_IMAGE:-}" ]; then

@@ -29,6 +29,14 @@ export const ExtensionMessage = z.discriminatedUnion('type', [
 ]);
 export type ExtensionMessage = z.infer<typeof ExtensionMessage>;
 
+/** POST /auth/phone */
+export const PhoneRegistration = z.strictObject({
+  v,
+  code: z.string().min(1).max(64),
+  publicKey: z.string().min(1).max(200),
+});
+export type PhoneRegistration = z.infer<typeof PhoneRegistration>;
+
 /** GET /api/requests */
 export const PendingRequests = z.object({ v, requests: z.array(SignedRequest) });
 export type PendingRequests = z.infer<typeof PendingRequests>;

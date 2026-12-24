@@ -1,4 +1,4 @@
-// 기기 등록·짝짓기 화면이 없는 동안, 시험이 브라우저의 키 보관소를 직접 읽고 쓴다.
+// 확장 짝짓기 화면이 없는 동안, 시험이 브라우저의 키 보관소를 직접 읽고 쓴다.
 import { expect, type Worker } from '@playwright/test';
 import { KEYSTORE } from '@passknock/protocol/keystore';
 

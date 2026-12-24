@@ -27,6 +27,12 @@ const SCHEMA = `
     nonce TEXT PRIMARY KEY,
     expires_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS install_code (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    code_hash TEXT NOT NULL,
+    failures INTEGER NOT NULL,
+    created_at INTEGER NOT NULL
+  );
 `;
 
 export class Database {
@@ -37,12 +43,52 @@ export class Database {
     this.#db.exec(SCHEMA);
   }
 
+  /** `run` 이 던지면 되돌린다. 다른 프로세스의 쓰기와도 겹치지 않는다. */
+  transaction<T>(run: () => T): T {
+    this.#db.exec('BEGIN IMMEDIATE');
+    try {
+      const result = run();
+      this.#db.exec('COMMIT');
+      return result;
+    } catch (error) {
+      this.#db.exec('ROLLBACK');
+      throw error;
+    }
+  }
+
   async addDevice(kind: DeviceKind, publicKey: string, now: number): Promise<Device> {
-    const id = await deviceIdOf(publicKey);
+    const device = { id: await deviceIdOf(publicKey), kind, publicKey };
+    this.insertDevice(device, now);
+    return device;
+  }
+
+  insertDevice({ id, kind, publicKey }: Device, now: number): void {
     this.#db
       .prepare('INSERT INTO devices (id, kind, public_key, created_at) VALUES (?, ?, ?, ?)')
       .run(id, kind, publicKey, now);
-    return { id, kind, publicKey };
+  }
+
+  hasPhone(): boolean {
+    return this.#db.prepare("SELECT 1 FROM devices WHERE kind = 'phone' LIMIT 1").get() !== undefined;
+  }
+
+  installCode(): { codeHash: string; failures: number } | undefined {
+    const row = this.#db.prepare('SELECT code_hash, failures FROM install_code').get();
+    return row && { codeHash: row.code_hash as string, failures: row.failures as number };
+  }
+
+  putInstallCode(codeHash: string, failures: number, now: number): void {
+    this.#db
+      .prepare('INSERT OR REPLACE INTO install_code (id, code_hash, failures, created_at) VALUES (1, ?, ?, ?)')
+      .run(codeHash, failures, now);
+  }
+
+  countInstallFailure(): void {
+    this.#db.exec('UPDATE install_code SET failures = failures + 1');
+  }
+
+  deleteInstallCode(): void {
+    this.#db.exec('DELETE FROM install_code');
   }
 
   device(id: string): Device | undefined {

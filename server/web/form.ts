@@ -6,7 +6,7 @@ const FIELDS: Record<FieldKind, { label: string; type: string; autocomplete: str
   code: { label: '인증번호', type: 'text', autocomplete: 'one-time-code' },
 };
 
-function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = ''): HTMLElementTagNameMap[K] {
+export function element<K extends keyof HTMLElementTagNameMap>(tag: K, text = ''): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   node.textContent = text;
   return node;

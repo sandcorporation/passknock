@@ -6,7 +6,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 | 곳 | 내용 |
 |---|---|
 | `protocol/` | 메시지 형식(버전 `v`), 요청·답의 서명과 암호화, IndexedDB 키 보관소. 서버·확장·휴대폰 웹이 같이 쓴다 |
-| `server/src/` | `auth`(토큰·기기 서명) · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api` · `mcp` · `db` · `clock` |
+| `server/src/` | `auth`(토큰·기기 서명) · `oidc`·`web-login`(로그인·휴대폰 등록) · `install-code` · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api` · `mcp` · `db` · `clock` |
 | `server/web/` | 휴대폰 웹 |
 | `extension/src/` | `login`(순서) · `tabs`(전용 탭) · `page/`(칸 찾기·입력) · `connection`(서버) · `browser`(시험용 경계) |
 | `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/` |
@@ -14,10 +14,12 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 
 ## 명령 (Node 24, `corepack enable` 뒤 `pnpm install`)
 - `pnpm lint` · `pnpm typecheck` · `pnpm test`(단위) · `pnpm e2e`(묶기 포함)
+- 가짜 OIDC 는 `server/test/fake-oidc.ts`(단위·e2e 공용)
 - `pnpm build` 확장 `extension/dist`, 휴대폰 웹 `server/web/dist`
 - `pnpm pack:extension` `dist/passknock-extension.zip` · `scripts/ci/actionlint.sh` · `node scripts/ci/public-check.ts` · `scripts/ci/image-smoke.sh`(도커)
 - compose 는 `.env.example` 의 키. 이미지 안에서도 protocol 은 workspace 링크로 둔다
-- `pnpm start` 환경변수 `PASSKNOCK_PUBLIC_URL`, `PASSKNOCK_DB`, `PASSKNOCK_PORT`(기본 8080)
+- `pnpm start` 환경변수 `PASSKNOCK_PUBLIC_URL`, `PASSKNOCK_DB`, `PASSKNOCK_PORT`(기본 8080), `PASSKNOCK_OIDC_ISSUER`·`_CLIENT_ID`·`_CLIENT_SECRET`, `PASSKNOCK_ALLOWED_USERS`(쉼표. `@` 가 있으면 확인된 이메일, 없으면 `sub`). 제공자의 redirect URI 는 `<공개 주소>/auth/callback`
+- `pnpm install-code`(이미지 안에서는 `node server/src/new-install-code.ts`) 새 설치 코드(`PASSKNOCK_DB`). 휴대폰이 없으면 시작할 때도 낸다
 - 서버는 묶지 않고 Node 타입 지우기로 돈다: import 는 `.ts` 확장자, `enum`·매개변수 속성 금지
 
 ## 시험
