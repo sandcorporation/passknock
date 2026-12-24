@@ -1,0 +1,15 @@
+{
+  "name": "desktop-fill-experiment",
+  "private": true,
+  "type": "commonjs",
+  "scripts": {
+    "build": "esbuild web/page.jsx --bundle --minify --jsx=automatic --outfile=web/dist/page.js"
+  },
+  "devDependencies": {
+    "electron": "45.8.2",
+    "electron-old": "npm:electron@33.4.11",
+    "esbuild": "0.28.2",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  }
+}
