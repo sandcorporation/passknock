@@ -16,8 +16,10 @@ import {
   type Worker,
 } from '@playwright/test';
 import { deviceIdOf } from '@passknock/protocol';
+import { ko, textsFor } from '@passknock/protocol/texts';
 import { startFakeOidc } from '../server/test/fake-oidc.ts';
 import { deviceKeyOf, matchAndApprove, openSettings, registerPhone, startPairing, type BrowserDevice } from './devices.ts';
+import { RELEASE_EXTENSION, startReleaseServer } from './release.ts';
 import { startServer, type ServerProcess } from './server-process.ts';
 import { startSite, type Site } from './site/server.ts';
 
@@ -48,11 +50,11 @@ interface Rig {
   phone: Page;
   keys: { phone: BrowserDevice; extension: BrowserDevice };
   /** 저장소가 빈 새 휴대폰 화면 */
-  newPhone(): Promise<Page>;
+  newPhone(device?: (typeof devices)[string]): Promise<Page>;
   /** MCP 도구를 부르고 구조화된 결과를 준다. */
   mcp(tool: string, args: Record<string, string>): Promise<LoginState>;
-  /** 서버를 다시 띄우고 확장이 스스로 붙을 때까지 */
-  restart(): Promise<void>;
+  /** 서버를 다시 띄우고 확장이 스스로 붙을 때까지. `changes` 는 바꿀 환경변수다. */
+  restart(changes?: Record<string, string>): Promise<void>;
   /** 지금 서버가 확장에 보낸 요청의 수 */
   opened(): number;
 }
@@ -77,74 +79,100 @@ export async function connectAgent(serverUrl: string, token: string, transcript?
 }
 
 /** 휴대폰 화면에서 에이전트 토큰을 만들고 대기 탭으로 돌아온다. */
-export async function createToken(phone: Page, name: string): Promise<string> {
-  await phone.getByRole('button', { name: '토큰' }).click();
-  await phone.getByLabel('에이전트 이름').fill(name);
-  await phone.getByRole('button', { name: '만들기' }).click();
-  const token = await phone.getByLabel('토큰', { exact: true }).inputValue();
-  await phone.getByRole('button', { name: '대기' }).click();
+export async function createToken(phone: Page, name: string, texts = ko): Promise<string> {
+  await phone.getByRole('button', { name: texts.html.tokens }).click();
+  await phone.getByLabel(texts.agentName).fill(name);
+  await phone.getByRole('button', { name: texts.create }).click();
+  const token = await phone.getByLabel(texts.token, { exact: true }).inputValue();
+  await phone.getByRole('button', { name: texts.html.pending }).click();
   return token;
 }
 
 /**
- * 확장이 다시 붙기 전에 두는 간격(0.5초부터 두 배)의 타이머를 붙잡아 둔다. 20초 신호와 긴 타이머는 그대로다.
+ * 확장이 다시 붙기 전에 두는 타이머를 붙잡아 둔다. 부를 함수 이름(연결의 `open`, 묶으면 번호가 붙는다)으로 가린다.
+ * 로그인 흐름에도 같은 길이의 타이머가 있어 시간으로는 가릴 수 없다.
  * 돌려준 함수는 원래대로 되돌리고, 붙잡은 다시 붙기를 바로 부른다. 서버가 뜬 뒤에 한 번만 붙어
- * 실패가 쌓인 웹소켓을 크롬이 늦추지 않는다.
+ * 실패가 쌓인 웹소켓을 크롬이 늦추지 않는다. `keep` 이면 그다음 다시 붙기도 붙잡는다.
  */
-async function holdReconnect(extension: Worker): Promise<() => Promise<void>> {
+export async function holdReconnect(extension: Worker): Promise<(keep?: boolean) => Promise<void>> {
   await extension.evaluate(() => {
     const real = globalThis.setTimeout;
-    const held = new Promise<() => void>((resolve) => {
-      const holding = (run: () => void, ms = 0) => (ms >= 500 && ms < 20_000 ? void resolve(run) : real(run, ms));
-      Object.assign(globalThis, { setTimeout: holding });
-    });
+    const held: (() => void)[] = [];
+    let arrived = () => {};
+    const holding = (run: () => void, ms?: number) => {
+      if (!/^open\d*$/.test(run.name)) return real(run, ms);
+      held.push(run);
+      arrived();
+    };
     Object.assign(globalThis, {
-      releaseReconnect: async () => {
-        const run = await held;
-        globalThis.setTimeout = real;
-        run();
+      setTimeout: holding,
+      releaseReconnect: async (keep: boolean) => {
+        while (!held.length) await new Promise<void>((resolve) => (arrived = resolve));
+        if (!keep) globalThis.setTimeout = real;
+        held.shift()!();
       },
     });
   });
-  return () => extension.evaluate(() => (globalThis as unknown as { releaseReconnect(): Promise<void> }).releaseReconnect());
+  return (keep = false) =>
+    extension.evaluate((again) => (globalThis as unknown as { releaseReconnect(keep: boolean): Promise<void> }).releaseReconnect(again), keep);
+}
+
+interface RigOptions {
+  ignoreDefaultArgs?: string[];
+  /** 압축을 푼 확장의 폴더 */
+  extensionPath?: string;
+  serve?: (databasePath: string, env: Record<string, string>) => Promise<ServerProcess>;
+  env?: Record<string, string>;
+  /** 거짓이면 OIDC 설정이 없는 서버다. */
+  oidc?: boolean;
+  /** 휴대폰과 확장 브라우저의 언어 */
+  locale?: string;
 }
 
 /** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 페어링은 화면으로 한다. */
-async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: string[] = []): Promise<void> {
+async function withRig(
+  use: (rig: Rig) => Promise<void>,
+  { ignoreDefaultArgs = [], extensionPath = EXTENSION, serve = startServer, env = {}, oidc: withOidc = true, locale = 'ko-KR' }: RigOptions = {},
+): Promise<void> {
+  const texts = textsFor(locale);
   const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
   const databasePath = join(directory, 'passknock.db');
   const site = await startSite();
-  const oidc = await startFakeOidc();
-  const server = await startServer(databasePath, {
-    PASSKNOCK_OIDC_ISSUER: oidc.issuer,
-    PASSKNOCK_OIDC_CLIENT_ID: oidc.clientId,
-    PASSKNOCK_OIDC_CLIENT_SECRET: oidc.clientSecret,
-    PASSKNOCK_ALLOWED_USERS: oidc.user.sub,
+  const oidc = withOidc ? await startFakeOidc() : undefined;
+  // 없는 서버는 빈 값을 준다. 시험을 돌리는 셸의 값이 새어 들지 않는다.
+  const server = await serve(databasePath, {
+    ...env,
+    PASSKNOCK_OIDC_ISSUER: oidc?.issuer ?? '',
+    PASSKNOCK_OIDC_CLIENT_ID: oidc?.clientId ?? '',
+    PASSKNOCK_OIDC_CLIENT_SECRET: oidc?.clientSecret ?? '',
+    PASSKNOCK_ALLOWED_USERS: oidc?.user.sub ?? '',
   });
   const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
     channel: 'chromium',
+    locale,
     ignoreDefaultArgs,
-    args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
   });
   const phoneBrowser = await chromium.launch();
   const extension = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  const newPhone = async () => (await phoneBrowser.newContext(devices['Pixel 7'])).newPage();
+  const newPhone = async (device = devices['Pixel 7']) => (await phoneBrowser.newContext({ ...device, locale })).newPage();
   const phone = await newPhone();
 
-  // 첫 휴대폰은 화면에서 로그인하고 서버가 낸 설치 코드로 등록한다.
-  const installCode = /설치 코드: (\S+)/.exec(server.logs.join('\n'))![1]!;
-  await registerPhone(phone, server.url, installCode);
+  // 첫 휴대폰은 화면에서 서버가 낸 설치 코드로 등록한다. OIDC 서버면 로그인부터 한다.
+  // 지금 릴리스의 이미지는 앞의 글로 낸다.
+  const installCode = /(?:설치 코드|Install code): (\S+)/.exec(server.logs.join('\n'))![1]!;
+  await registerPhone(phone, server.url, installCode, withOidc, texts);
   const settings = await context.newPage();
   await openSettings(extension, settings);
-  await startPairing(settings, server.url);
-  await matchAndApprove(settings, phone);
-  await expect(settings.getByText(`페어링됨: ${server.url}`)).toBeVisible();
+  await startPairing(settings, server.url, texts);
+  await matchAndApprove(settings, phone, texts);
+  await expect(settings.getByText(texts.paired(server.url))).toBeVisible();
   await settings.close();
   const keys = { phone: await deviceKeyOf(phone), extension: await deviceKeyOf(extension) };
   const connected = `extension connected ${await deviceIdOf(keys.extension.publicKey)}`;
   await server.logged(connected);
 
-  const token = await createToken(phone, 'e2e-agent');
+  const token = await createToken(phone, 'e2e-agent', texts);
   const transcript: string[] = [];
   const agent = await connectAgent(server.url, token, transcript);
   let opened = 0;
@@ -166,10 +194,10 @@ async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: stri
       if (tool === 'request_login' && state.status === 'pending') opened++;
       return state;
     },
-    async restart() {
+    async restart(changes) {
       const from = server.logs.length;
       const reconnect = await holdReconnect(extension);
-      await server.restart();
+      await server.restart(changes);
       opened = 0;
       await reconnect();
       await server.logged(connected, from);
@@ -182,7 +210,7 @@ async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: stri
   await context.close();
   await server.stop();
   await site.close();
-  await oidc.close();
+  await oidc?.close();
   await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
@@ -254,6 +282,15 @@ async function withStack(rig: Rig, use: (stack: Stack) => Promise<void>): Promis
 interface Fixtures {
   stack: Stack;
   freshStack: Stack;
+  /** 형식 0 까지만 받는다고 알리는 서버 */
+  outdatedStack: Stack;
+  /** 지금 릴리스의 서버 이미지와 새 확장 */
+  releaseServerStack: Stack;
+  /** 지금 릴리스의 확장 zip 과 새 서버 */
+  releaseExtensionStack: Stack;
+  soloStack: Stack;
+  /** `soloStack` 과 같되 영어 브라우저 */
+  englishStack: Stack;
   cachingStack: Stack;
   /** 가상 인증기의 PRF */
   hasPrf: boolean;
@@ -293,13 +330,45 @@ export const test = base.extend<Fixtures, { rig: Rig }>({
     { timeout: 10_000 },
   ],
 
+  /** OIDC 설정이 없는 서버. 시험마다 따로 띄운다. */
+  soloStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { oidc: false }),
+    { timeout: 10_000 },
+  ],
+
+  englishStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { oidc: false, locale: 'en-US' }),
+    { timeout: 10_000 },
+  ],
+
   /**
    * 뒤로 가기 캐시를 켠 브라우저. Playwright 는 끄지만 사용자의 크롬은 켜 두어,
    * 넘어간 문서에 넣은 호출이 답 없이 매달린다.
    */
   cachingStack: [
     // eslint-disable-next-line no-empty-pattern
-    async ({}, use) => withRig((rig) => withStack(rig, use), ['--disable-back-forward-cache']),
+    async ({}, use) =>
+      withRig((rig) => withStack(rig, use), { ignoreDefaultArgs: ['--disable-back-forward-cache'] }),
+    { timeout: 10_000 },
+  ],
+
+  outdatedStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { env: { E2E_SERVER_MAX_FORMAT: '0' } }),
+    { timeout: 10_000 },
+  ],
+
+  releaseServerStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { serve: startReleaseServer }),
+    { timeout: 10_000 },
+  ],
+
+  releaseExtensionStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { extensionPath: RELEASE_EXTENSION }),
     { timeout: 10_000 },
   ],
 });

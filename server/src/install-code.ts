@@ -2,8 +2,29 @@
 import { createHash, randomInt } from 'node:crypto';
 import type { Database, Device } from './db.ts';
 
-/** 이만큼 틀리면 새 코드를 낼 때까지 막힌다. 서버를 다시 시작해도 풀리지 않는다. */
+/** OIDC 가 있을 때. 이만큼 틀리면 새 코드를 낼 때까지 막힌다. 서버를 다시 시작해도 풀리지 않는다. */
 export const INSTALL_CODE_ATTEMPTS = 5;
+
+/** OIDC 가 없을 때. 서버 전체에서 이 시간에 이만큼까지 틀린 답으로 받는다. */
+export const WRONG_CODE_LIMIT = 5;
+export const WRONG_CODE_WINDOW_MS = 60_000;
+
+/** 틀린 답 하나를 센다. 한도를 넘었으면 거짓. */
+export type CountWrongCode = (now: number) => boolean;
+
+/**
+ * 주소가 공개돼 있어 모르는 사람이 주인을 막을 수 있으므로, 틀린 답만 늦추고 코드는 버리지도 막지도 않는다.
+ * 코드는 60비트다.
+ */
+export function wrongCodeWindow(): CountWrongCode {
+  let recent: number[] = [];
+  return (now) => {
+    recent = recent.filter((at) => now - at < WRONG_CODE_WINDOW_MS);
+    if (recent.length >= WRONG_CODE_LIMIT) return false;
+    recent.push(now);
+    return true;
+  };
+}
 
 // 손으로 옮겨 적으므로 헷갈리는 글자(I·L·O·U)를 뺀다.
 const ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
@@ -23,25 +44,41 @@ export function issueInstallCode(db: Database, now: number, failures = 0): strin
 
 export type StartCode = { status: 'issued'; code: string } | { status: 'registered' } | { status: 'blocked' };
 
-/** 서버를 시작할 때. 휴대폰이 없으면 새 코드를 낸다. */
-export function installCodeAtStart(db: Database, now: number): StartCode {
+/** 서버를 시작할 때. 휴대폰이 없으면 새 코드를 낸다. 틀린 횟수로 막는 것은 OIDC 가 있을 때뿐이다. */
+export function installCodeAtStart(db: Database, now: number, oidc: boolean): StartCode {
   return db.transaction((): StartCode => {
     if (db.hasPhone()) return { status: 'registered' };
     const failures = db.installCode()?.failures ?? 0;
-    if (failures >= INSTALL_CODE_ATTEMPTS) return { status: 'blocked' };
+    if (oidc && failures >= INSTALL_CODE_ATTEMPTS) return { status: 'blocked' };
     return { status: 'issued', code: issueInstallCode(db, now, failures) };
   });
 }
 
 export type Redemption = 'registered' | 'refused' | 'blocked' | 'conflict';
 
-/** 코드가 맞으면 휴대폰을 등록하고 코드를 버린다. */
-export function redeemInstallCode(db: Database, code: string, phone: Omit<Device, 'kind'>, now: number): Redemption {
+/** 지금 받을 수 있는 코드가 있는지 */
+export function hasLiveInstallCode(db: Database, oidc: boolean): boolean {
+  const issued = db.installCode();
+  return issued !== undefined && !(oidc && issued.failures >= INSTALL_CODE_ATTEMPTS);
+}
+
+/**
+ * 코드가 맞으면 휴대폰을 등록하고 코드를 버린다.
+ * `countWrong` 을 주면(OIDC 가 없을 때) 맞는 코드는 언제나 받고, DB 의 틀린 횟수는 보지도 적지도 않는다.
+ */
+export function redeemInstallCode(
+  db: Database,
+  code: string,
+  phone: Omit<Device, 'kind'>,
+  now: number,
+  countWrong?: CountWrongCode,
+): Redemption {
   return db.transaction((): Redemption => {
     const issued = db.installCode();
-    if (!issued) return 'refused';
-    if (issued.failures >= INSTALL_CODE_ATTEMPTS) return 'blocked';
-    if (issued.codeHash !== hashCode(code)) {
+    if (!countWrong && issued && issued.failures >= INSTALL_CODE_ATTEMPTS) return 'blocked';
+    if (issued?.codeHash !== hashCode(code)) {
+      if (countWrong) return countWrong(now) ? 'refused' : 'blocked';
+      if (!issued) return 'refused';
       db.countInstallFailure();
       return issued.failures + 1 >= INSTALL_CODE_ATTEMPTS ? 'blocked' : 'refused';
     }

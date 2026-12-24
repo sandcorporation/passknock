@@ -93,6 +93,8 @@ nav button {
   white-space: nowrap;
 }
 nav button[aria-current] { border-bottom-color: var(--accent); color: var(--text); font-weight: 700; }
+/* 영어 탭 이름은 폭이 제각각이라 글 길이대로 나눈다. */
+:lang(en) nav button { flex: auto; width: auto; font-size: 15px; }
 
 ul { list-style: none; margin: 16px 0 0; padding: 0; }
 li { padding: 12px 0; }

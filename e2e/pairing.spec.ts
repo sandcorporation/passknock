@@ -122,7 +122,7 @@ test('새 설치 코드로 등록한 휴대폰은 확장이 다시 페어링하�
     env: { PASSKNOCK_DB: stack.databasePath },
   });
   const replacement = await stack.newPhone();
-  await registerPhone(replacement, server.url, /설치 코드: (\S+)/.exec(stdout)![1]!);
+  await registerPhone(replacement, server.url, /Install code: (\S+)/.exec(stdout)![1]!);
   // 확장의 판단 시간은 보지 않고, 사이트는 문서를 옮긴다.
   await shortenQuiet(stack);
 

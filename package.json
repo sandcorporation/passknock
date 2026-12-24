@@ -10,11 +10,11 @@
   "scripts": {
     "build": "node scripts/build.ts",
     "start": "node server/src/main.ts",
-    "install-code": "node server/src/new-install-code.ts",
+    "install-code": "node server/src/main.ts install-code",
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "e2e": "node scripts/build.ts && playwright test -c e2e/playwright.config.ts",
+    "e2e": "node scripts/build.ts && node e2e/release.ts && playwright test -c e2e/playwright.config.ts",
     "pack:extension": "node scripts/build.ts && node scripts/pack-extension.ts"
   },
   "devDependencies": {

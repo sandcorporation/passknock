@@ -20,7 +20,7 @@ export const PAIRING_POLL_MS = 25_000;
 
 const STATUS: Record<PairingResult, number> = { ok: 204, unknown: 404, conflict: 409 };
 
-export function pairingApi(auth: DeviceAuth, pairings: Pairings) {
+export function pairingApi(auth: DeviceAuth, pairings: Pairings, phoneAdded: () => void) {
   const { db, clock, audience } = auth;
 
   async function changed(url: URL): Promise<void> {
@@ -47,18 +47,25 @@ export function pairingApi(auth: DeviceAuth, pairings: Pairings) {
 
     // 여기부터는 기다리지 않는다. 그 사이 취소된 페어링을 등록하지 않는다.
     if (pairings.get(pairingId) !== pairing) return 409;
-    return db.transaction(() => {
+    let added = false;
+    const result = db.transaction(() => {
       // 검증하는 사이에 폐기한 휴대폰의 승인은 받지 않는다.
       if (!db.device(phone.id)) return 401;
       const known = db.device(joinerId);
       if (known && known.kind !== joiner.kind) return 409;
-      if (!known) db.insertDevice({ id: joinerId, kind: joiner.kind, publicKey: joiner.publicKey }, clock.now());
+      if (!known) {
+        db.insertDevice({ id: joinerId, kind: joiner.kind, publicKey: joiner.publicKey }, clock.now());
+        added = true;
+      }
       for (const { voucher, subjectId } of introduced) {
         // 휴대폰이 아직 고정하고 있어도 등록이 끊긴 기기는 소개하지 않는다.
         if (db.device(voucher.to) && db.device(subjectId)) db.putVoucher(voucher, subjectId);
       }
       return STATUS[pairings.approve(pairingId, approval)];
     });
+    // 등록이 확정된 뒤에 알린다.
+    if (added && joiner.kind === 'phone') phoneAdded();
+    return result;
   }
 
   return {

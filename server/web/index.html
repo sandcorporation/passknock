@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="ko">
+<html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
@@ -13,16 +13,16 @@
   </head>
   <body>
     <nav hidden>
-      <button type="button" data-tab="pending" aria-current>대기</button>
-      <button type="button" data-tab="devices">기기</button>
-      <button type="button" data-tab="tokens">토큰</button>
-      <button type="button" data-tab="history">기록</button>
-      <button type="button" data-tab="settings">설정</button>
+      <button type="button" data-tab="pending" data-text="pending" aria-current></button>
+      <button type="button" data-tab="devices" data-text="devices"></button>
+      <button type="button" data-tab="tokens" data-text="tokens"></button>
+      <button type="button" data-tab="history" data-text="history"></button>
+      <button type="button" data-tab="settings" data-text="settings"></button>
     </nav>
     <section id="pairing"></section>
     <main id="app"></main>
     <p id="notice" role="status"></p>
-    <p id="offline" role="status" hidden>서버에 연결할 수 없습니다</p>
+    <p id="offline" role="status" data-text="offline" hidden></p>
     <div id="screen"></div>
     <script type="module" src="/app.js"></script>
   </body>

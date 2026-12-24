@@ -48,12 +48,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # 확장의 버전은 커밋 수에서 나온다.
+          fetch-depth: 0
       # PR 검사는 캐시를 복원만 한다. 여기서 저장한다.
       - uses: ./.github/actions/setup
         with:
           playwright: 'true'
           save-cache: 'true'
-      - run: pnpm pack:extension
+      - run: pnpm pack:extension --release
       - name: GitHub Release 에 zip 남기기
         env:
           GH_TOKEN: ${{ github.token }}
@@ -61,4 +63,6 @@ jobs:
         run: |
           gh release view "$TAG" >/dev/null 2>&1 \
             || gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "ghcr.io/sandcorporation/passknock:$GITHUB_SHA"
-          gh release upload "$TAG" dist/passknock-extension.zip --clobber
+          # 같은 커밋을 다시 돌려도 이미 낸 zip 은 바꾸지 않는다.
+          gh release view "$TAG" --json assets --jq '.assets[].name' | grep -qx passknock-extension.zip \
+            || gh release upload "$TAG" dist/passknock-extension.zip

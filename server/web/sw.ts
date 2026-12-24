@@ -1,4 +1,5 @@
 // 서비스 워커. 알림만 맡는다. 파일을 가로채거나 캐시하지 않는다.
+import { PUSH_BODY, textsFor } from '@passknock/protocol/texts';
 import { OPEN_REQUEST } from './sw-message.ts';
 
 /** DOM 타입과 부딪히지 않게 여기서 쓰는 것만 적는다. */
@@ -31,8 +32,14 @@ const worker = self as unknown as WorkerScope;
 
 worker.addEventListener('push', (event) => {
   // 본문 없는 푸시는 시험 알림이다. 브라우저는 푸시마다 알림을 보이라고 요구한다.
-  const title = event.data?.text() || '시험 알림';
-  event.waitUntil(worker.registration.showNotification(title, { icon: '/icon-192.png', tag: 'passknock', renotify: true }));
+  const texts = textsFor(navigator.language).push;
+  const body = event.data?.text();
+  // 아는 본문만 언어에 맞게 바꾸고, 모르는 것은 받은 그대로 보인다.
+  const known: Record<string, string> = { [PUSH_BODY.login]: texts.login, [PUSH_BODY.newPhone]: texts.newPhone };
+  const title = body ? (known[body] ?? body) : texts.test;
+  // 새 휴대폰 알림은 모르는 기기의 등록일 수 있어 로그인 요청에 덮이지 않는다.
+  const tag = body === PUSH_BODY.newPhone ? 'passknock-new-phone' : 'passknock';
+  event.waitUntil(worker.registration.showNotification(title, { icon: '/icon-192.png', tag, renotify: true }));
 });
 
 worker.addEventListener('notificationclick', (event) => {

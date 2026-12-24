@@ -1,22 +1,11 @@
-import type { FieldKind, FieldValues, LoginStatus, RequestBundle } from '@passknock/protocol';
+import type { FieldKind, FieldValues, RequestBundle } from '@passknock/protocol';
 import { registrableDomain } from '@passknock/protocol/domain';
+import { t } from './texts.ts';
 
-const FIELDS: Record<FieldKind, { label: string; type: string; autocomplete: string }> = {
-  username: { label: '아이디', type: 'text', autocomplete: 'username' },
-  password: { label: '비밀번호', type: 'password', autocomplete: 'current-password' },
-  code: { label: '인증번호', type: 'text', autocomplete: 'one-time-code' },
-};
-
-export const STATUS: Record<LoginStatus, string> = {
-  pending: '대기',
-  needs_code: '이어서 입력',
-  submitted: '제출',
-  rejected: '사이트가 거절',
-  denied: '거절',
-  expired: '만료',
-  unsupported: '지원 안 함',
-  pc_offline: 'PC 꺼짐',
-  failed: '실패',
+const FIELDS: Record<FieldKind, { type: string; autocomplete: string }> = {
+  username: { type: 'text', autocomplete: 'username' },
+  password: { type: 'password', autocomplete: 'current-password' },
+  code: { type: 'text', autocomplete: 'one-time-code' },
 };
 
 export type Choice = { kind: 'deny' } | { kind: 'close' };
@@ -45,7 +34,7 @@ function address(bundle: RequestBundle): HTMLElement[] {
   const host = element('p', origin.host);
   host.className = 'host';
   const shown = [element('h1', registrableDomain(origin.hostname)), host];
-  if (bundle.formOrigin !== bundle.origin) shown.push(element('p', `보내는 곳: ${new URL(bundle.formOrigin).host}`));
+  if (bundle.formOrigin !== bundle.origin) shown.push(element('p', t.sendsTo(new URL(bundle.formOrigin).host)));
   return shown;
 }
 
@@ -56,14 +45,14 @@ export function askConfirmation(root: HTMLElement, bundle: RequestBundle, moved:
       root.replaceChildren();
       resolve({ kind });
     };
-    const confirm = button('주소 확인', settle('confirm'));
+    const confirm = button(t.confirmAddress, settle('confirm'));
     confirm.className = '';
     root.replaceChildren(
       ...address(bundle),
-      element('p', moved ? '주소가 바뀜' : '처음 보는 사이트'),
+      element('p', moved ? t.addressMoved : t.newSite),
       confirm,
-      button('거절', settle('deny')),
-      button('닫기', settle('close')),
+      button(t.deny, settle('deny')),
+      button(t.close, settle('close')),
     );
   });
 }
@@ -75,14 +64,14 @@ export function askSaved(root: HTMLElement, bundle: RequestBundle): Promise<Save
       root.replaceChildren();
       resolve({ kind });
     };
-    const saved = button('저장된 계정으로 로그인', settle('saved'));
+    const saved = button(t.useSaved, settle('saved'));
     saved.className = '';
     root.replaceChildren(
       ...address(bundle),
       saved,
-      button('직접 입력', settle('manual')),
-      button('거절', settle('deny')),
-      button('닫기', settle('close')),
+      button(t.typeInstead, settle('manual')),
+      button(t.deny, settle('deny')),
+      button(t.close, settle('close')),
     );
   });
 }
@@ -135,12 +124,12 @@ export function askValues(
   form.autocomplete = 'off';
   form.append(...address(bundle));
   if (bundle.retriesLeft !== undefined) {
-    const refused = element('p', `${STATUS.rejected} · 남은 횟수 ${bundle.retriesLeft}`);
+    const refused = element('p', `${t.status.rejected} · ${t.retriesLeft(bundle.retriesLeft)}`);
     refused.setAttribute('role', 'alert');
     form.append(refused);
   }
   const inputs = bundle.fieldKinds.map((kind, index) => {
-    const { label, type, autocomplete } = FIELDS[kind];
+    const { type, autocomplete } = FIELDS[kind];
     const hidden = hide && kind !== 'code';
     // 글자 가림을 모르는 브라우저는 비밀번호를 `<textarea>` 에 받을 수 없어, 칸을 바꾸지 않는다.
     const asLine = hidden && CSS.supports('-webkit-text-security', 'disc');
@@ -151,7 +140,7 @@ export function askValues(
     input.setAttribute('autocomplete', autocomplete);
     input.setAttribute('autocapitalize', 'none');
     if (hidden) hideFromManagers(input);
-    const caption = element('label', label);
+    const caption = element('label', t.fields[kind]);
     caption.htmlFor = input.id;
     form.append(caption, input);
     return [kind, input] as const;
@@ -162,7 +151,7 @@ export function askValues(
   if (keep !== undefined) {
     const caption = element('label');
     caption.className = 'check';
-    caption.append(box, '이 휴대폰에 저장');
+    caption.append(box, t.saveOnPhone);
     form.append(caption);
   }
 
@@ -172,9 +161,9 @@ export function askValues(
       resolve(input);
     };
     form.append(
-      element('button', '로그인'),
-      button('거절', () => settle({ kind: 'deny' })),
-      button('닫기', () => settle({ kind: 'close' })),
+      element('button', t.logIn),
+      button(t.deny, () => settle({ kind: 'deny' })),
+      button(t.close, () => settle({ kind: 'close' })),
     );
     form.addEventListener(
       'submit',

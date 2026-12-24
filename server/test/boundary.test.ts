@@ -10,6 +10,8 @@ import {
   TokenList,
   sealAnswer,
   sign,
+  MESSAGE_FORMAT,
+  SOCKET_BAD_SIGNATURE,
   SOCKET_REJECTED,
   socketAuthBytes,
   type RequestBundle,
@@ -170,11 +172,22 @@ describe('휴대폰 API', () => {
 });
 
 describe('확장 소켓', () => {
-  it('등록되지 않은 키나 휴대폰 키의 서명은 끊는다', async () => {
-    for (const signer of [await device(), phone, { ...(await device()), deviceId: extension.deviceId }]) {
+  it('등록되지 않은 키나 휴대폰 키의 서명은 모르는 기기로 끊는다', async () => {
+    for (const signer of [await device(), phone]) {
       expect((await (await openSocket(signer)).closed)[0]).toBe(SOCKET_REJECTED);
     }
     expect(app.requests.create('agent', 'https://login.example.com/').status).toBe('pc_offline');
+  });
+
+  it('등록된 확장인데 서명이 안 맞으면 다른 코드로 까닭 없이 끊는다', async () => {
+    const forged = await openSocket({ ...(await device()), deviceId: extension.deviceId });
+    const [code, reason] = (await forged.closed) as [number, Buffer];
+    expect([code, reason.length, forged.inbox]).toEqual([SOCKET_BAD_SIGNATURE, 0, []]);
+    expect(app.requests.create('agent', 'https://login.example.com/').status).toBe('pc_offline');
+  });
+
+  it('들어오기 전에 받는 메시지 형식을 알린다', async () => {
+    expect((await openSocket()).challenge).toMatchObject({ type: 'challenge', maxFormat: MESSAGE_FORMAT });
   });
 });
 
@@ -361,7 +374,7 @@ describe('기기 관리', () => {
     const signature = await sign(extension.privateKey, socketAuthBytes(PUBLIC_URL, nonce));
     const socket = authenticateSocket(auth, { deviceId: extension.deviceId, signature, nonce });
     db.deleteDevice(extension.deviceId);
-    await expect(socket).resolves.toBeUndefined();
+    await expect(socket).resolves.toBe('unknown_device');
 
     const at = time.clock.now();
     const bytes = await apiSigningBytes({ audience: PUBLIC_URL, method: 'GET', path: '/', time: at, nonce, body: '' });

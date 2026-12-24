@@ -37,8 +37,8 @@ await Promise.all([
   buildPhoneWeb(),
   build({ ...common, entryPoints: { sw: 'server/web/sw.ts' }, outdir: 'server/web/dist', format: 'iife' }),
 ]);
-for (const file of ['manifest.json', 'options.html']) {
-  await cp(`${root}extension/${file}`, `${root}extension/dist/${file}`);
+for (const file of ['manifest.json', 'options.html', '_locales', 'icons']) {
+  await cp(`${root}extension/${file}`, `${root}extension/dist/${file}`, { recursive: true });
 }
 // 휴대폰 웹과 확장 설정 화면은 같은 CSS 를 쓴다.
 await cp(`${root}server/web/public/app.css`, `${root}extension/dist/app.css`);

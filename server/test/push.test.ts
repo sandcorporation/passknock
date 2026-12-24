@@ -3,8 +3,9 @@ import { createECDH, randomBytes, type ECDH } from 'node:crypto';
 import ece from 'http_ece';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { httpsTransport, isPublicPushEndpoint, type PushRequest, type Resolve } from '../src/push-transport.ts';
+import { issueInstallCode } from '../src/install-code.ts';
 import { PUSH_TIMEOUT_MS } from '../src/push.ts';
-import { device, startApp, type TestDevice } from './harness.ts';
+import { device, PUBLIC_URL, startApp, type TestDevice } from './harness.ts';
 
 const ENDPOINT = 'https://push.example.com/send/subscription-secret';
 
@@ -146,6 +147,26 @@ describe('로그인 요청 알림', () => {
     server.time.advance(PUSH_TIMEOUT_MS);
     await failed;
     expect(service.received[0]!.signal.aborted).toBe(true);
+  });
+});
+
+describe('새 휴대폰 알림', () => {
+  it('설치 코드로 등록하면 앞 휴대폰에만 글로 알리고 기기 id 는 싣지 않는다', async () => {
+    const who = subscriber();
+    await subscribe(who);
+    const added = await device();
+    const code = issueInstallCode(server.db, server.time.clock.now());
+    const response = await fetch(`http://${server.base}/auth/phone`, {
+      method: 'POST',
+      headers: { origin: PUBLIC_URL },
+      body: JSON.stringify({ v: 1, code, publicKey: added.publicKey }),
+    });
+    expect(response.status).toBe(204);
+
+    expect(service.received.map((request) => request.endpoint)).toEqual([ENDPOINT]);
+    const { headers, body } = service.received[0]!;
+    expect(read(who, body!)).toBe('새 휴대폰이 등록되었습니다');
+    expect(headers.TTL).toBe('86400');
   });
 });
 

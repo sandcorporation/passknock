@@ -5,7 +5,8 @@
   "exports": {
     ".": "./src/index.ts",
     "./domain": "./src/domain.ts",
-    "./keystore": "./src/keystore.ts"
+    "./keystore": "./src/keystore.ts",
+    "./texts": "./src/texts/index.ts"
   },
   "dependencies": {
     "tldts": "^7.6.10",

@@ -75,6 +75,10 @@ const SCHEMA = `
     failures INTEGER NOT NULL,
     created_at INTEGER NOT NULL
   );
+  CREATE TABLE IF NOT EXISTS public_address (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    url TEXT NOT NULL
+  );
   CREATE TABLE IF NOT EXISTS vouchers (
     to_id TEXT NOT NULL,
     subject_id TEXT NOT NULL,
@@ -119,6 +123,15 @@ export class Database {
 
   hasPhone(): boolean {
     return this.#db.prepare("SELECT 1 FROM devices WHERE kind = 'phone' LIMIT 1").get() !== undefined;
+  }
+
+  /** 등록된 기기가 묶인 공개 주소 */
+  publicAddress(): string | undefined {
+    return this.#db.prepare('SELECT url FROM public_address').get()?.url as string | undefined;
+  }
+
+  putPublicAddress(url: string): void {
+    this.#db.prepare('INSERT OR REPLACE INTO public_address (id, url) VALUES (1, ?)').run(url);
   }
 
   installCode(): { codeHash: string; failures: number } | undefined {

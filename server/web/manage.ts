@@ -9,8 +9,9 @@ import {
   type TokenRequest,
 } from '@passknock/protocol';
 import type { DeviceKey } from '@passknock/protocol/keystore';
-import { element, STATUS } from './form.ts';
+import { element } from './form.ts';
 import { isOn, sendTest, serverKey, turnOff, turnOn, unavailable } from './push.ts';
+import { t } from './texts.ts';
 import { savedStore } from './vault.ts';
 
 interface Screen {
@@ -21,7 +22,7 @@ interface Screen {
   forget(origin?: string): Promise<void>;
 }
 
-const date = (time: number) => new Date(time).toLocaleString('ko-KR');
+const date = (time: number) => new Date(time).toLocaleString(t.locale);
 
 async function call({ key }: Screen, method: string, path: string, body = ''): Promise<unknown> {
   const response = await deviceCall(location.origin, key)(method, path, body);
@@ -38,7 +39,7 @@ function attempt(screen: Screen, failure: string, run: () => Promise<void>, butt
     .finally(() => button && (button.disabled = false));
 }
 
-function row(texts: string[], remove?: (button: HTMLButtonElement) => void, label = '폐기'): HTMLLIElement {
+function row(texts: string[], remove?: (button: HTMLButtonElement) => void, label: string = t.revoke): HTMLLIElement {
   const item = element('li');
   item.append(...texts.map((text) => element('div', text)));
   if (remove) {
@@ -64,21 +65,21 @@ async function devices(screen: Screen): Promise<void> {
     const rows = devices.map(({ id, kind, createdAt }) => {
       const self = id === screen.key.deviceId;
       const last = kind === 'phone' && phones === 1;
-      const name = kind === 'phone' ? '휴대폰' : '확장';
-      return row([self ? `${name} (이 기기)` : name, `${id.slice(0, 8)} · ${date(createdAt)}`], (button) => {
+      const name = kind === 'phone' ? t.phone : t.extension;
+      return row([self ? t.thisDevice(name) : name, `${id.slice(0, 8)} · ${date(createdAt)}`], (button) => {
         const warning = last
-          ? '마지막 휴대폰입니다. 폐기하면 되돌릴 수 없고, 서버에서 새 설치 코드를 내야 합니다.'
-          : '이 휴대폰을 폐기하면 되돌릴 수 없습니다.';
+          ? t.lastPhoneWarning
+          : t.revokeWarning;
         if ((self || last) && !confirm(warning)) return;
         const remove = async () => {
           await call(screen, 'DELETE', `/api/devices/${id}`);
           if (self) location.reload();
           else await refresh();
         };
-        attempt(screen, '폐기하지 못했습니다', remove, button);
+        attempt(screen, t.revokeFailed, remove, button);
       });
     });
-    fill(list, rows, '기기 없음');
+    fill(list, rows, t.noDevices);
   }
 
   await refresh();
@@ -87,11 +88,11 @@ async function devices(screen: Screen): Promise<void> {
 async function tokens(screen: Screen): Promise<void> {
   const form = element('form');
   form.autocomplete = 'off';
-  const caption = element('label', '에이전트 이름');
+  const caption = element('label', t.agentName);
   const name = element('input');
   Object.assign(name, { id: 'agent-name', name: 'agent', required: true, maxLength: 64 });
   caption.htmlFor = name.id;
-  const create = element('button', '만들기');
+  const create = element('button', t.create);
   form.append(caption, name, create);
   const created = element('div');
   const list = element('ul');
@@ -100,7 +101,7 @@ async function tokens(screen: Screen): Promise<void> {
   /** 값은 여기서 한 번만 보인다. 화면을 떠나면 사라진다. */
   function show({ id, token }: CreatedToken): void {
     created.dataset.id = id;
-    const label = element('label', '토큰');
+    const label = element('label', t.token);
     const value = element('input');
     Object.assign(value, { id: 'agent-token', readOnly: true, value: token });
     label.htmlFor = value.id;
@@ -117,10 +118,10 @@ async function tokens(screen: Screen): Promise<void> {
           if (created.dataset.id === id) created.replaceChildren();
           await refresh();
         };
-        attempt(screen, '폐기하지 못했습니다', remove, button);
+        attempt(screen, t.revokeFailed, remove, button);
       }),
     );
-    fill(list, rows, '토큰 없음');
+    fill(list, rows, t.noTokens);
   }
 
   form.addEventListener('submit', (event) => {
@@ -131,7 +132,7 @@ async function tokens(screen: Screen): Promise<void> {
       name.value = '';
       await refresh();
     };
-    attempt(screen, '만들지 못했습니다', submit, create);
+    attempt(screen, t.createFailed, submit, create);
   });
   await refresh();
 }
@@ -141,15 +142,15 @@ async function records(screen: Screen): Promise<void> {
   screen.root.prepend(list);
   const { entries } = History.parse(await call(screen, 'GET', '/api/history'));
   const rows = entries.map(({ endedAt, agent, host, status }) =>
-    row([host, `${agent} · ${STATUS[status]}`, date(endedAt)]),
+    row([host, `${agent} · ${t.status[status]}`, date(endedAt)]),
   );
-  fill(list, rows, '기록 없음');
+  fill(list, rows, t.noHistory);
 }
 
 async function alerts(screen: Screen, root: HTMLElement): Promise<void> {
   const state = element('p');
   const toggle = element('button');
-  const test = element('button', '시험 알림');
+  const test = element('button', t.push.test);
   toggle.type = test.type = 'button';
   test.className = 'secondary';
 
@@ -164,8 +165,8 @@ async function alerts(screen: Screen, root: HTMLElement): Promise<void> {
   let on = await isOn();
 
   const show = () => {
-    state.textContent = unavailable() ?? (on ? '알림 켜짐' : '알림 꺼짐');
-    toggle.textContent = on ? '알림 끄기' : '알림 켜기';
+    state.textContent = unavailable() ?? (on ? t.notificationsOn : t.notificationsOff);
+    toggle.textContent = on ? t.turnOffNotifications : t.turnOnNotifications;
     toggle.className = on ? 'secondary' : '';
     test.hidden = !on;
   };
@@ -175,14 +176,14 @@ async function alerts(screen: Screen, root: HTMLElement): Promise<void> {
       on = on ? false : await turnOn(screen.key, publicKey);
       show();
     };
-    attempt(screen, '알림을 바꾸지 못했습니다', change, toggle);
+    attempt(screen, t.notificationsFailed, change, toggle);
   });
   test.addEventListener('click', () => {
     const send = async () => {
       if (!(await sendTest(screen.key))) throw new Error('push');
-      screen.notice.textContent = '보냈습니다';
+      screen.notice.textContent = t.sent;
     };
-    attempt(screen, '보내지 못했습니다', send, test);
+    attempt(screen, t.notSent, send, test);
   });
   show();
   root.append(state, toggle, test);
@@ -191,27 +192,27 @@ async function alerts(screen: Screen, root: HTMLElement): Promise<void> {
 /** 이 휴대폰에 저장한 사이트. 아이디와 비밀번호는 보이지 않는다. */
 async function savedSites(screen: Screen, root: HTMLElement): Promise<void> {
   const list = element('ul');
-  const clear = element('button', '모두 지우기');
+  const clear = element('button', t.eraseAll);
   clear.type = 'button';
   clear.className = 'secondary';
-  root.append(element('h2', '저장된 사이트'), list, clear);
+  root.append(element('h2', t.savedSites), list, clear);
 
   function remove(button: HTMLButtonElement, origin?: string): void {
     const run = async () => {
       await screen.forget(origin);
       await refresh();
     };
-    attempt(screen, '지우지 못했습니다', run, button);
+    attempt(screen, t.eraseFailed, run, button);
   }
 
   async function refresh(): Promise<void> {
     const [saved, passkey] = await Promise.all([savedStore.rows(), savedStore.passkey()]);
     const rows = saved.map(({ origin, formOrigin }) => {
       const texts = [new URL(origin).host];
-      if (formOrigin !== origin) texts.push(`보내는 곳: ${new URL(formOrigin).host}`);
-      return row(texts, (button) => remove(button, origin), '지우기');
+      if (formOrigin !== origin) texts.push(t.sendsTo(new URL(formOrigin).host));
+      return row(texts, (button) => remove(button, origin), t.erase);
     });
-    fill(list, rows, '저장된 사이트 없음');
+    fill(list, rows, t.noSavedSites);
     // 저장값이 없어도 패스키 정보나 PRF 판정이 남아 있으면 처음 상태로 만들 수 있다.
     clear.hidden = saved.length === 0 && passkey === undefined;
   }
@@ -253,7 +254,7 @@ export function tabBar(
     root.append(notice);
     container.append(root);
     const screen: Screen = { key, root, notice, forget };
-    attempt(screen, '불러오지 못했습니다', () => SCREENS[tab](screen));
+    attempt(screen, t.loadFailed, () => SCREENS[tab](screen));
   }
 
   for (const button of buttons) button.addEventListener('click', () => select(button.dataset.tab ?? ''));

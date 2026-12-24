@@ -16,13 +16,16 @@ describe('계획', () => {
     expect(plan(['docs/a.md', 'LICENSE'])).toEqual({ check: false, e2e: false, image: false });
   });
   it('README 는 가벼운 칸을 돌린다', () => {
-    expect(plan(['README.md'])).toEqual({ check: true, e2e: false, image: false });
+    for (const readme of ['README.md', 'README.ko.md']) {
+      expect(plan([readme])).toEqual({ check: true, e2e: false, image: false });
+    }
   });
   it('바뀐 경로로 잡을 고른다', () => {
     expect(plan(['server/src/app.ts'])).toEqual({ check: true, e2e: true, image: true });
     expect(plan(['extension/src/login.ts'])).toEqual({ check: true, e2e: true, image: false });
     expect(plan(['Dockerfile'])).toEqual({ check: true, e2e: false, image: true });
     expect(plan(['extension/package.json']).image).toBe(true);
+    expect(plan(['scripts/ci/sea-smoke.ts'])).toEqual({ check: true, e2e: false, image: false });
     expect(plan(['.github/workflows/pr-check.yml'])).toEqual({ check: true, e2e: true, image: true });
   });
   it('초안은 가벼운 칸만, 손으로 돌리면 전부', () => {

@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="ko">
+<html>
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>passknock 설정</title>
+    <title data-text="optionsTitle">passknock</title>
     <link rel="stylesheet" href="app.css" />
   </head>
   <body>
@@ -11,16 +11,16 @@
     <p id="state"></p>
     <p id="alert" role="alert"></p>
     <form id="server">
-      <label for="url">서버 주소</label>
+      <label for="url" data-text="serverAddress"></label>
       <input id="url" type="url" required />
-      <label title="localhost 서버를 받는다"><input id="developer" type="checkbox" /> 개발 설정</label>
-      <button id="start">페어링</button>
+      <label data-title="developerHint"><input id="developer" type="checkbox" /> <span data-text="developer"></span></label>
+      <button id="start" data-text="pair"></button>
     </form>
     <section id="pairing" hidden>
       <p id="code" class="code"></p>
-      <button id="same" type="button" hidden>같음</button>
-      <button id="different" class="secondary" type="button" hidden>다름</button>
-      <button id="cancel" class="secondary" type="button">취소</button>
+      <button id="same" type="button" data-text="same" hidden></button>
+      <button id="different" class="secondary" type="button" data-text="different" hidden></button>
+      <button id="cancel" class="secondary" type="button" data-text="cancel"></button>
     </section>
     <p id="notice" role="status"></p>
     <script type="module" src="options.js"></script>

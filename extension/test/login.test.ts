@@ -37,7 +37,8 @@ async function setup(
     after = [DONE_VIEW],
     url = 'https://login.example.com/',
     localhost = false,
-  }: { after?: (PageView | 'button_disabled' | undefined)[]; url?: string; localhost?: boolean } = {},
+    outdated = false,
+  }: { after?: (PageView | 'button_disabled' | undefined)[]; url?: string; localhost?: boolean; outdated?: boolean } = {},
 ) {
   const sent: ExtensionMessage[] = [];
   const submitted: FieldValues[] = [];
@@ -68,6 +69,7 @@ async function setup(
       sent.push(message);
       reported();
     },
+    serverOutdated: () => outdated,
     deviceKey: () => Promise.resolve(extension),
     pinnedPublicKey: (id) => Promise.resolve(id === phone.deviceId ? phone.publicKey : undefined),
     allowLocalhost: () => Promise.resolve(localhost),
@@ -184,6 +186,16 @@ describe('전용 탭 로그인', () => {
     const run = await setup([{ ...VIEW, ...change }]);
     expect(run.tab.closed).toBe(true);
     expect(last(run.sent)).toMatchObject({ status: 'unsupported', reason });
+  });
+});
+
+describe('오래된 서버', () => {
+  it('탭을 열지 않고 server_outdated 로 끝내며, 다시 붙으면 다시 알린다', async () => {
+    const run = await setup([VIEW], undefined, { outdated: true });
+    const failed = { v: 1, type: 'login.status', requestId: 'r1', status: 'failed', reason: 'server_outdated' };
+    expect([run.tab.opened, run.sent]).toEqual([0, [failed]]);
+    run.logins.resend();
+    expect(run.sent).toEqual([failed, failed]);
   });
 });
 

@@ -19,9 +19,11 @@ import { webFiles } from './static.ts';
 import { webLogin } from './web-login.ts';
 
 export interface AppOptions {
+  /** 이미 열어 둔 서버에 붙는다. 없으면 만든다. */
+  server?: Server;
   db: Database;
   publicUrl: string;
-  /** 없으면 로그인과 휴대폰 등록 길이 열리지 않는다. */
+  /** 없으면 로그인 없이 설치 코드만으로 휴대폰을 등록한다. */
   oidc?: OidcConfig;
   clock?: Clock;
   log?: (line: string) => void;
@@ -36,6 +38,7 @@ export interface App {
 }
 
 export function createApp({
+  server = createServer(),
   db,
   publicUrl,
   oidc,
@@ -59,11 +62,11 @@ export function createApp({
 
   const mcp = mcpHandler(db, requests);
   const pairings = new Pairings(clock);
-  const pairing = pairingApi(auth, pairings);
+  const pairing = pairingApi(auth, pairings, push.newPhone);
   const api = phoneApi(auth, requests, manageApi(auth, revocation(db, requests, link)), pairing, pushApi(db, push));
-  const login = oidc && webLogin(auth, oidc, log, closing.signal);
+  const login = webLogin(auth, oidc, log, closing.signal, push.newPhone);
 
-  const server = createServer((req, res) => {
+  server.on('request', (req, res) => {
     // `//[` 처럼 주소로 읽히지 않는 경로는 여기서 던지면 프로세스가 끝난다.
     const url = URL.parse(req.url ?? '/', auth.audience);
     if (!url) return send(res, 400);
@@ -72,7 +75,7 @@ export function createApp({
       if (url.pathname.startsWith('/api/')) return api(req, res, url);
       if (url.pathname === '/pair' || url.pathname.startsWith('/pair/')) return pairing.joiner(req, res, url);
       if (url.pathname === '/devices/vouchers') return pairing.vouchers(req, res, url);
-      if (login && url.pathname.startsWith('/auth/')) return login(req, res, url);
+      if (url.pathname.startsWith('/auth/')) return login(req, res, url);
       if (url.pathname === '/healthz') return send(res, 200);
       return webFiles(req, res, url);
     };

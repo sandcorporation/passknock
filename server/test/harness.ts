@@ -30,7 +30,7 @@ export const PUBLIC_URL = 'https://passknock.example.com';
 export const screenPath = ({ requestId, ephemeralKey }: RequestBundle, verb = 'answer') =>
   `/api/requests/${requestId}/${verb}?screen=${ephemeralKey}`;
 
-function fakeClock() {
+export function fakeClock() {
   let now = 1_800_000_000_000;
   const timers = new Set<{ at: number; ms: number; run: () => void }>();
   const watchers = new Set<() => void>();
@@ -122,7 +122,7 @@ export async function startApp(options: Pick<AppOptions, 'pushTransport' | 'log'
       const reply = await next();
       if (reply.type !== 'pong') throw new Error(`pong 대신 ${reply.type}`);
     };
-    return { socket, next, send, closed, inbox, heard };
+    return { socket, challenge, next, send, closed, inbox, heard };
   }
 
   type Link = Awaited<ReturnType<typeof openSocket>>;

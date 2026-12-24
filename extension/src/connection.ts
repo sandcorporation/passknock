@@ -1,4 +1,5 @@
 import {
+  MESSAGE_FORMAT,
   PROTOCOL_VERSION,
   ServerMessage,
   sign,
@@ -25,6 +26,8 @@ export interface ConnectionDeps {
   after(ms: number, run: () => void): () => void;
   /** 로그인하며 서버에 알리는, 아직 기억하는 요청 */
   holding(): string[];
+  /** 서버가 이 확장의 형식을 받는지. 들어갈 때마다 `ready` 앞에 알린다. */
+  outdated(serverOutdated: boolean): void;
   /** 로그인이 끝났다. 끊긴 사이의 것을 다시 보낸다. */
   ready(): void;
   login(message: LoginMessage): void;
@@ -64,8 +67,16 @@ export function connect(serverUrl: string, key: DeviceKey, deps: ConnectionDeps)
   let retry = FIRST_RETRY_MS;
   let cancelTimer = () => {};
   let closed = false;
+  /** 지금 소켓의 서버가 알린 것 */
+  let maxFormat: number | undefined;
 
   const write = (message: ExtensionMessage) => socket?.send(JSON.stringify(message));
+
+  /** 형식을 알리지 않는 서버는 모르는 까닭이 실린 메시지를 받으면 연결을 버린다. */
+  const fit = (message: ExtensionMessage): ExtensionMessage =>
+    maxFormat === undefined && message.type === 'login.status' && message.reason === 'server_outdated'
+      ? { ...message, reason: undefined }
+      : message;
 
   /** 지금 소켓을 버리고 잠시 뒤 다시 연다. 죽은 소켓은 닫힘 알림이 늦어 기다리지 않는다. */
   function drop(): void {
@@ -91,6 +102,7 @@ export function connect(serverUrl: string, key: DeviceKey, deps: ConnectionDeps)
   async function receive(data: string, from: Socket): Promise<void> {
     const message = ServerMessage.parse(JSON.parse(data));
     if (message.type === 'challenge') {
+      maxFormat = message.maxFormat;
       const signature = await sign(key.privateKey, socketAuthBytes(server.origin, message.nonce));
       if (socket !== from) return;
       write({ v: PROTOCOL_VERSION, type: 'auth', deviceId: key.deviceId, signature, holding: deps.holding() });
@@ -100,6 +112,7 @@ export function connect(serverUrl: string, key: DeviceKey, deps: ConnectionDeps)
       retry = FIRST_RETRY_MS;
       cancelTimer();
       ping();
+      deps.outdated((maxFormat ?? 1) < MESSAGE_FORMAT);
       deps.ready();
     } else if (message.type === 'pong') awaitingPong = false;
     else deps.login(message);
@@ -130,7 +143,7 @@ export function connect(serverUrl: string, key: DeviceKey, deps: ConnectionDeps)
 
   return {
     send: (message) => {
-      if (ready) write(message);
+      if (ready) write(fit(message));
     },
     ensure: () => {
       if (!socket && !closed) open();

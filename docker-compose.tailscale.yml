@@ -1,0 +1,29 @@
+# https 주소가 없을 때 겹친다. Tailscale Funnel 주소를 받고 passknock 의 포트는 열지 않는다. Docker Compose 2.18 이상.
+#   docker compose -f docker-compose.yml -f docker-compose.tailscale.yml up -d --wait
+services:
+  passknock:
+    ports: !reset []
+    environment:
+      PASSKNOCK_TAILSCALE_SOCKET: /var/run/tailscale/tailscaled.sock
+    volumes:
+      - tailscale-socket:/var/run/tailscale:ro
+
+  tailscale:
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    restart: unless-stopped
+    environment:
+      TS_HOSTNAME: passknock
+      TS_AUTH_ONCE: "true"
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_SERVE_CONFIG: /config/serve.json
+      # 로그인을 기다리는 시간. 넘으면 컨테이너가 다시 떠 새 링크를 낸다.
+      TS_BOOT_TIMEOUT: 30m
+    volumes:
+      - tailscale-state:/var/lib/tailscale
+      - tailscale-socket:/var/run/tailscale
+      - ./tailscale:/config:ro
+
+volumes:
+  tailscale-state:
+  tailscale-socket:

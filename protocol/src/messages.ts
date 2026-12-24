@@ -6,16 +6,24 @@ import { PROTOCOL_VERSION } from './version.ts';
 
 const v = z.literal(PROTOCOL_VERSION);
 
-/** 서버가 확장의 서명을 받지 않거나 폐기하며 닫는 웹소켓 코드. 확장은 다시 페어링할 때까지 붙지 않는다. */
+/** 서버가 모르는 기기의 소켓을 닫거나 폐기하며 닫는 웹소켓 코드. 확장은 다시 페어링할 때까지 붙지 않는다. */
 export const SOCKET_REJECTED = 4001;
+/** 등록된 확장인데 서명이 맞지 않아 닫는 코드. 확장은 다시 붙는다. */
+export const SOCKET_BAD_SIGNATURE = 4003;
 
-/** 서버 → 확장 */
+/**
+ * 확장이 보내는 메시지의 형식 번호. 서버가 새 항목이나 새 값을 알아야 로그인을 맡길 수 있게 되면 올린다.
+ * 서버는 1 부터 `challenge` 의 `maxFormat` 까지 받는다. 알리지 않는 서버는 1 만 받고 까닭 `server_outdated` 를 모른다.
+ */
+export const MESSAGE_FORMAT = 1;
+
 /** 휴대폰 API 의 401 본문. 모르는 기기(폐기 포함)일 때만 싣는다. 휴대폰은 이것을 받아야 저장값을 지운다. */
 export const UnknownDevice = z.object({ v, error: z.literal('unknown_device') });
 export type UnknownDevice = z.infer<typeof UnknownDevice>;
 
+/** 서버 → 확장. 깔린 확장은 모르는 종류를 받으면 끊는다. 있는 메시지에 선택 항목만 더한다. */
 export const ServerMessage = z.discriminatedUnion('type', [
-  z.object({ v, type: z.literal('challenge'), nonce: z.string() }),
+  z.object({ v, type: z.literal('challenge'), nonce: z.string(), maxFormat: z.number().int().optional() }),
   z.object({ v, type: z.literal('ready') }),
   z.object({ v, type: z.literal('login.open'), requestId: z.string(), url: z.string(), expiresAt: z.number() }),
   z.object({ v, type: z.literal('login.answer'), requestId: z.string(), answer: SealedAnswer }),
@@ -46,6 +54,16 @@ export const ExtensionMessage = z.discriminatedUnion('type', [
   }),
 ]);
 export type ExtensionMessage = z.infer<typeof ExtensionMessage>;
+
+/** GET /auth/options. 등록되지 않은 휴대폰이 묻는다. 이 둘 말고는 싣지 않는다. */
+export const EnrollOptions = z.strictObject({
+  v,
+  /** 로그인해야 등록할 수 있다. */
+  oidc: z.boolean(),
+  /** 살아 있는 설치 코드가 있다. */
+  installCode: z.boolean(),
+});
+export type EnrollOptions = z.infer<typeof EnrollOptions>;
 
 /** POST /auth/phone */
 export const PhoneRegistration = z.strictObject({

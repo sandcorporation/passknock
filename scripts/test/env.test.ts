@@ -12,8 +12,11 @@ const code = names(
     .join('\n'),
   NAME,
 );
-/** 이미지가 값을 정해 둔 것은 `.env` 로 바꾸지 않는다. */
-const fixed = names(read('Dockerfile'), /(PASSKNOCK_[A-Z_]+)=/g);
+/** 이미지와 겹친 compose 가 값을 정해 둔 것은 `.env` 로 바꾸지 않는다. */
+const fixed = new Set([
+  ...names(read('Dockerfile'), /(PASSKNOCK_[A-Z_]+)=/g),
+  ...names(read('docker-compose.tailscale.yml'), /(PASSKNOCK_[A-Z_]+):/g),
+]);
 
 describe('환경변수 목록', () => {
   it('.env.example 은 코드와 compose 가 읽는 것과 같다', () => {
@@ -21,8 +24,8 @@ describe('환경변수 목록', () => {
     expect([...example].sort()).toEqual([...code].filter((name) => !fixed.has(name)).sort());
   });
 
-  it('README 의 표는 코드와 compose 가 읽는 것과 같다', () => {
-    const table = names(read('README.md'), /^\| `(PASSKNOCK_[A-Z_]+)` \|/gm);
+  it.each(['README.md', 'README.ko.md'])('%s 의 표는 코드와 compose 가 읽는 것과 같다', (file) => {
+    const table = names(read(file), /^\| `(PASSKNOCK_[A-Z_]+)` \|/gm);
     expect([...table].sort()).toEqual([...code].sort());
   });
 });

@@ -9,15 +9,15 @@ export type Needs = Record<string, { result: string; outputs?: Record<string, st
 
 const DOCS = /\.md$|^(LICENSE|\.gitignore|\.gitattributes)$/;
 /** 이것만 바뀌면 e2e 를 건너뛴다. */
-const NOT_E2E = /^(Dockerfile|\.dockerignore|docker-compose\.yml|\.env\.example|scripts\/ci\/image-smoke\.sh)$/;
+const NOT_E2E = /^(Dockerfile|\.dockerignore|docker-compose(\.tailscale)?\.yml|tailscale\/serve\.json|\.env\.example|scripts\/ci\/image-smoke\.sh|scripts\/ci\/sea-smoke\.ts)$/;
 /** 이것만 바뀌면 이미지를 건너뛴다. 모르는 경로는 굽는다. */
-const NOT_IMAGE = /^(e2e\/(?!package\.json$)|extension\/(?!package\.json$)|[^/]+\/test\/|eslint\.config\.js$|vitest\.config\.ts$)/;
+const NOT_IMAGE = /^(e2e\/(?!package\.json$)|extension\/(?!package\.json$)|[^/]+\/test\/|scripts\/ci\/sea-smoke\.ts$|eslint\.config\.js$|vitest\.config\.ts$)/;
 
 export function plan(files: string[], { draft = false, all = false } = {}): Plan {
   const code = files.filter((file) => !DOCS.test(file));
   return {
-    // README 의 환경변수 표는 단위 시험이 코드와 대조한다.
-    check: all || code.length > 0 || files.includes('README.md'),
+    // 두 README 의 환경변수 표, 절, 명령은 단위 시험이 대조한다.
+    check: all || code.length > 0 || files.some((file) => /^README(\.ko)?\.md$/.test(file)),
     e2e: !draft && (all || code.some((file) => !NOT_E2E.test(file))),
     image: !draft && (all || code.some((file) => !NOT_IMAGE.test(file))),
   };

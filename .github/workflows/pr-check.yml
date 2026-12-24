@@ -69,6 +69,8 @@ jobs:
             [ "$code" -eq 0 ] || { echo "::error::$name 실패"; status=1; }
           done
           exit "$status"
+      - name: 단일 실행 파일로 묶어 띄우기
+        run: pnpm build && node scripts/ci/sea-smoke.ts
       - if: always()
         run: node scripts/ci/junit-summary.ts test-results/unit.xml >> "$GITHUB_STEP_SUMMARY"
       - if: always()

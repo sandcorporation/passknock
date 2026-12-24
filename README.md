@@ -1,57 +1,56 @@
 # passknock
 
-AI 에이전트가 로그인에서 막혔을 때 휴대폰으로 입력하거나 지문으로 승인해 이어 주는 셀프 호스팅 서비스
+English · [한국어](README.ko.md)
+
+A self-hosted service that gets your AI agent past a login: you type it on your phone, or approve it with your fingerprint or Face ID.
 
 ```mermaid
 sequenceDiagram
-  participant A as AI 에이전트
-  participant S as passknock 서버
-  participant E as 크롬 확장
-  participant P as 휴대폰
+  participant A as AI agent
+  participant S as passknock server
+  participant E as Chrome extension
+  participant P as Phone
   A->>S: request_login(url)
-  S->>E: 요청
-  E->>E: 전용 탭 열기
-  S->>P: 알림 「로그인 요청」
-  P->>S: 암호화한 입력 또는 저장값
-  S->>E: 전달
-  E->>E: 입력, 제출, 탭 닫기
+  S->>E: request
+  E->>E: open a dedicated tab
+  S->>P: notification "Login request"
+  P->>S: encrypted input or saved value
+  S->>E: forward
+  E->>E: type, submit, close the tab
   A->>S: wait_login(id)
-  S-->>A: 상태
+  S-->>A: status
 ```
 
-## 보장 범위
+## What it protects
 
-기준: 사용자가 AI가 연 브라우저에 직접 로그인할 때보다 약하지 않다.
+The bar: no weaker than logging in yourself in a browser your AI opened.
 
-| 막는 것 | 막지 못하는 것 |
+| Protected against | Not protected against |
 |---|---|
-| AI의 대화와 MCP 결과에 값이 실림 | PC의 파일·셸이나 크롬 전체를 조종하는 AI가 확장을 뜯어봄 |
-| AI 탭에 심은 스크립트가 값을 읽음 | 같은 출처에 악성 서비스 워커 파일이 이미 올라간 사이트 |
-| 서버의 DB·로그가 유출돼 값이 나옴 | 서버가 장악돼 휴대폰 입력 화면의 코드가 바뀜 |
-| 요청 뒤 바뀐 문서에 값이 들어감 | 사용자가 가짜 주소를 보고도 입력함 |
-| 휴대폰 저장소를 읽어 저장값이 나옴 | 서버가 내주는 휴대폰 웹을 바꿔치기해 승인하는 순간의 값을 봄 |
+| Values showing up in the AI's conversation and MCP results | An AI that controls the PC's files and shell, or all of Chrome, taking the extension apart |
+| A script planted in the AI's tab reading the values | A site that already has a malicious service worker file on the same origin |
+| Values leaking from the server's database or logs | A compromised server changing the code of the phone's input screen |
+| Values going into a document that changed after the request | You typing into an address you saw was fake |
+| Saved values being read out of the phone's storage | A swapped phone web app, served by the server, seeing the value at the moment you approve |
+| | With the server on the PC the AI runs on: an AI that can use that PC's shell or Docker changing the phone screen the server serves, and seeing the value at the moment you approve. The private key that opens saved values is exposed then too, which covers every saved site. If that worries you, run the server on another machine |
+| | Without OIDC: an AI that can use the server's Docker or logs registering its own device with an install code, creating tokens and revoking your devices. The extension refuses answers from a phone it has not pinned, so this alone does not leak login values |
 
-저장값(아이디와 비밀번호)은 휴대폰에만 있고, 그 휴대폰의 공개키로 암호화한다. 여는 개인키는 패스키(지문·Face ID)로만 풀린다. 누르기 전에는 보내지 않는다. 서버와 AI 는 값도 저장 여부도 받지 않는다.
+Saved values (username and password) exist only on your phone, encrypted with that phone's public key. The private key that opens them unlocks only with a passkey (fingerprint or Face ID). Nothing is sent until you tap. Neither the server nor the AI receives the values, or whether anything is saved.
 
-## 준비물
+## Requirements
 
-- Docker 와 Docker Compose 가 있는 서버
-- 그 서버로 가는 `https` 주소와 TLS 를 끝내는 리버스 프록시
-- OIDC 제공자에 만든 클라이언트
-- AI 가 브라우저를 쓰는 PC 의 Chrome 116 이상
-- 휴대폰의 브라우저
+- Docker with Docker Compose
+- Chrome 116 or later on the PC where your AI agent uses the browser
+- A phone with a browser
 
-## 1. OIDC 클라이언트
+## Set up the server
 
-제공자에 client secret 이 있는 웹 클라이언트를 만든다.
+Pick one:
 
-| 항목 | 값 |
-|---|---|
-| redirect URI | `https://passknock.example.com/auth/callback` |
-| scope | `openid email` |
-| ID 토큰 서명 | RS256, ES256, EdDSA |
+- [You have an `https` address](#with-an-https-address): a domain whose reverse proxy ends TLS
+- [You have no address](#without-an-address-tailscale): Tailscale gives you one
 
-## 2. 서버
+## With an `https` address
 
 ```bash
 git clone https://github.com/sandcorporation/passknock.git
@@ -59,52 +58,85 @@ cd passknock
 cp .env.example .env
 ```
 
-`.env` 를 채우고 띄운다.
+Set `PASSKNOCK_PUBLIC_URL` in `.env` to your address, such as `https://passknock.example.com`, and point your [reverse proxy](#reverse-proxy) for it at port 8080.
 
 ```bash
 docker compose up -d --wait
-docker compose logs passknock | grep '설치 코드' | tail -n 1
+docker compose logs passknock
 ```
 
-리버스 프록시는 공개 주소 전체를 `PASSKNOCK_HOST_PORT` 로 보낸다. 웹소켓 업그레이드(`/extension`)를 넘기고, 응답을 60초 넘게 기다려야 한다.
+The log shows `Public address:`, a QR code of that address and `Install code:`. Continue with [First phone](#first-phone).
 
-### 환경변수
+## Without an address (Tailscale)
 
-| 이름 | 값 |
-|---|---|
-| `PASSKNOCK_PUBLIC_URL` | 휴대폰과 확장이 접속하는 주소. 예: `https://passknock.example.com` |
-| `PASSKNOCK_OIDC_ISSUER` | 제공자의 issuer 주소(`https`) |
-| `PASSKNOCK_OIDC_CLIENT_ID` | client id |
-| `PASSKNOCK_OIDC_CLIENT_SECRET` | client secret |
-| `PASSKNOCK_ALLOWED_USERS` | 허용할 사용자. 쉼표로 여럿. `@` 가 있으면 확인된 이메일, 없으면 `sub` |
-| `PASSKNOCK_HOST_PORT` | 서버가 여는 포트. 비우면 8080 |
-| `PASSKNOCK_IMAGE` | 쓸 이미지. 비우면 `ghcr.io/sandcorporation/passknock:latest` |
-| `PASSKNOCK_DB` | DB 파일. 이미지에서는 `/data/passknock.db` |
-| `PASSKNOCK_PORT` | 서버 프로세스의 포트. 이미지에서는 8080 |
+**Being tested**: Funnel has not yet been checked with a real Tailscale account.
 
-## 3. 첫 휴대폰
-
-iPhone·iPad 는 먼저 공개 주소를 홈 화면에 추가하고 그 앱에서 진행한다. 알림은 그 앱에서만 온다.
-
-1. 휴대폰 브라우저에서 공개 주소를 열고 「로그인」한다.
-2. 설치 코드를 넣고 「등록」한다. 다섯 번 틀리면 [새 코드](#모든-휴대폰을-잃었을-때)를 내야 한다.
-3. 「설정」 → 「알림 켜기」 → 「시험 알림」.
-
-## 4. 크롬 확장
-
-1. [passknock-extension.zip](https://github.com/sandcorporation/passknock/releases/latest/download/passknock-extension.zip) 을 받아 계속 둘 폴더에 푼다.
-2. `chrome://extensions` 에서 「개발자 모드」를 켜고 「압축해제된 확장 프로그램을 로드합니다」로 그 폴더를 고른다. AI 가 쓰는 것과 같은 크롬 프로필이어야 로그인이 이어진다.
-3. 확장 아이콘을 눌러 설정을 열고, 서버 주소를 넣고 「페어링」한다. 서버가 `localhost` 일 때만 「개발 설정」을 켠다.
-4. 휴대폰 웹에서 「번호 확인」을 누른다. 두 화면의 번호가 같으면 PC 에서 「같음」, 휴대폰에서 「승인」.
-
-## 5. 에이전트
-
-휴대폰 웹의 「토큰」에서 에이전트 이름을 넣고 「만들기」. 토큰은 그때 한 번만 보인다.
-
-MCP 는 Streamable HTTP 이고 주소는 `<공개 주소>/mcp`, 헤더는 `Authorization: Bearer <토큰>` 이다.
+[Tailscale Funnel](https://tailscale.com/kb/1223/funnel) gives the server an `https` address. The phone does not need the Tailscale app. You need a Tailscale account and Docker Compose 2.18.0 or later (`docker compose version`). Older versions silently ignore the setting that closes port 8080.
 
 ```bash
-claude mcp add --transport http passknock https://passknock.example.com/mcp --header "Authorization: Bearer <토큰>"
+git clone https://github.com/sandcorporation/passknock.git
+cd passknock
+cp .env.example .env
+```
+
+Leave `PASSKNOCK_PUBLIC_URL` empty and add one line to `.env`, so every `docker compose` command uses both files. Keep the cloned folder: Compose reads `tailscale/serve.json` from it.
+
+Linux and macOS:
+
+```ini
+COMPOSE_FILE=docker-compose.yml:docker-compose.tailscale.yml
+```
+
+Windows:
+
+```ini
+COMPOSE_FILE=docker-compose.yml;docker-compose.tailscale.yml
+```
+
+```bash
+docker compose up -d --wait
+docker compose logs -f passknock
+```
+
+1. Open the link on the `Log in to Tailscale to get an address:` line and sign in.
+2. If `Waiting for Tailscale: turn on` appears, open the page it names and turn that on.
+3. `Public address:`, a QR code and `Install code:` appear. The address can take up to 10 minutes to show up in DNS.
+4. In the Tailscale admin console, under Machines, choose Disable key expiry for `passknock`. Otherwise the key expires after 180 days and the address stops working.
+
+If the key has expired, sign in again with the link this prints, then restart the server. The server does not tell you when the key expires while it is running.
+
+```bash
+docker compose exec tailscale tailscale up --force-reauth --accept-dns=false --hostname=passknock
+docker compose restart passknock
+```
+
+## First phone
+
+On iPhone and iPad, first add the public address to the Home Screen and do the rest in that app. Notifications arrive only there.
+
+1. Open the public address on your phone, or scan the QR code in the log.
+2. Enter the install code and tap "Register". With [OIDC](#oidc), tap "Log in" first.
+3. "Settings" → "Turn on notifications" → "Test notification".
+
+Without OIDC, more than 5 wrong codes in a minute are refused for a while, and the right code is always accepted. With OIDC, five wrong codes block the code and you need a [new one](#when-every-phone-is-lost).
+
+## Chrome extension
+
+1. Download [passknock-extension.zip](https://github.com/sandcorporation/passknock/releases/latest/download/passknock-extension.zip) and unzip it into a folder you will keep.
+2. Open `chrome://extensions`, turn on "Developer mode", choose "Load unpacked" and pick that folder. Use the same Chrome profile your AI uses, so the login carries over.
+3. Click the extension icon to open its settings, enter the server address and press "Pair". Turn on "Developer mode" there only for a `localhost` server.
+4. On the phone, tap "Check number". If both screens show the same number, press "Match" on the PC and "Approve" on the phone.
+
+The extension is not in the Chrome Web Store yet. The store version will have a different id, so moving to it from the zip means pairing again. Store texts: [listing](docs/store/listing.md) · [permissions](docs/store/permissions.md) · [privacy](docs/store/privacy.md).
+
+## Agent
+
+In "Tokens" on the phone, enter an agent name and tap "Create". The token is shown only once.
+
+MCP is Streamable HTTP at `<public address>/mcp`, with the header `Authorization: Bearer <token>`.
+
+```bash
+claude mcp add --transport http passknock https://passknock.example.com/mcp --header "Authorization: Bearer <token>"
 ```
 
 ```json
@@ -113,49 +145,58 @@ claude mcp add --transport http passknock https://passknock.example.com/mcp --he
     "passknock": {
       "type": "http",
       "url": "https://passknock.example.com/mcp",
-      "headers": { "Authorization": "Bearer <토큰>" }
+      "headers": { "Authorization": "Bearer <token>" }
     }
   }
 }
 ```
 
-| 도구 | |
+| Tool | |
 |---|---|
-| `request_login(url, pc?)` | 요청 id 를 준다. `pc` 는 확장이 여럿일 때 휴대폰 「기기」 탭의 확장 id |
-| `wait_login(id)` | 최대 50초 기다려 상태를 준다 |
-| `cancel_login(id)` | 요청을 거둔다 |
+| `request_login(url, pc?)` | Returns a request id. With several extensions, `pc` is the extension id from the phone's "Devices" tab |
+| `wait_login(id)` | Waits up to 50 seconds and returns the status |
+| `cancel_login(id)` | Withdraws the request |
 
-`submitted` 는 로그인 성공이 아니다. AI 가 자기 탭을 새로고침해 확인한다.
+`submitted` does not mean the login worked. The AI reloads its own tab to check.
 
-## 쓰기
+## Use
 
-1. AI 에게 로그인할 주소를 주고 passknock 으로 로그인하라고 한다.
-2. 알림을 누르거나 휴대폰 웹을 연다. 크게 보이는 도메인이 맞는지 본다. 처음 보는 사이트는 「주소 확인」을 누른다.
-3. 아이디·비밀번호를 넣고 「로그인」. 「이 휴대폰에 저장」이 켜져 있으면 로그인이 된 뒤 저장한다. 처음 저장할 때만 패스키를 만들며 지문을 묻는다. 다음부터는 「저장된 계정으로 로그인」과 지문으로 끝난다. 사이트가 인증번호를 물으면 같은 화면에서 이어 넣는다. 사이트가 거절하면 두 번까지 다시 넣는다.
-4. 입력하지 않으려면 「거절」(그 호스트는 10분 동안 다시 묻지 않는다), PC 에서 직접 로그인했으면 「닫기」.
+1. Give your AI the address to log in to and ask it to log in with passknock.
+2. Tap the notification or open the phone web app. Check that the large domain is right. For a site you have not used before, tap "Confirm address".
+3. Enter the username and password and tap "Log in". With "Save on this phone" on, they are saved once the login went through. A passkey is created, with your fingerprint, only the first time you save. After that "Log in with saved account" and your fingerprint are enough. If the site asks for a verification code, enter it on the same screen. If the site rejects the values, you can try twice more.
+4. To not enter anything, tap "Deny" (that host is not asked again for 10 minutes). If you logged in on the PC yourself, tap "Close".
 
-요청은 한 번에 하나, 10분 뒤 만료, 시간당 10건까지다.
+One request at a time, each expires after 10 minutes, up to 10 per hour.
 
-저장은 패스키의 PRF 확장을 쓸 수 있는 휴대폰에서만 된다. 처음 저장할 때 지문을 취소했거나 저장하지 못하면 끝 화면에 「이 휴대폰에는 저장되지 않음」이 보인다. 저장한 사이트는 「설정」에서 「지우기」·「모두 지우기」로 지운다. 휴대폰의 패스키를 지워 풀 수 없게 됐을 때도 「모두 지우기」를 누른다. 휴대폰의 등록이 풀리면 저장값은 지워진다.
+Saving works only on phones that support the passkey PRF extension. If you cancel the fingerprint the first time or saving fails, the last screen says "Not saved on this phone". Remove saved sites in "Settings" with "Delete" or "Delete all". Use "Delete all" also if you removed the phone's passkey and the values can no longer be opened. Saved values are deleted when the phone's registration is removed.
 
-## 기기와 토큰
+The phone web app, notifications and extension settings are in Korean when the browser language is Korean, and in English otherwise.
 
-- 휴대폰 웹의 「기기」·「토큰」에서 「폐기」한다. 「기록」에는 사이트와 결과만 남는다.
-- 휴대폰을 더할 때는 새 휴대폰에서 공개 주소를 열어 「다른 휴대폰에 연결」을 누르고, 등록된 휴대폰에서 「번호 확인」 → 「승인」.
+## Devices and tokens
 
-## 모든 휴대폰을 잃었을 때
+- Revoke in "Devices" or "Tokens" on the phone. "History" keeps only the site and the result.
+- To add a phone, open the public address on the new phone and tap "Connect to another phone", then on a registered phone tap "Check number" → "Approve".
 
-1. 서버에서 새 설치 코드를 낸다.
+## When every phone is lost
+
+1. Create a new install code on the server.
 
    ```bash
-   docker compose exec passknock node server/src/new-install-code.ts
+   docker compose exec passknock passknock install-code
    ```
 
-2. 새 휴대폰에서 「로그인」하고 그 코드로 등록한다.
-3. 「기기」에서 잃은 휴대폰을 폐기한다.
-4. PC 의 확장 설정에서 「다시 페어링」한다.
+2. Register the new phone with that code. With [OIDC](#oidc), tap "Log in" first.
+3. Revoke the lost phone in "Devices".
+4. Press "Pair again" in the extension settings on the PC.
 
-## 업데이트와 백업
+## Changing the public address
+
+Phones, extensions and saved values are tied to the address they were registered at. If the address changes while devices are registered, the server still starts and the log shows `WARNING: the public address changed` with the previous and new addresses.
+
+- To keep your devices, set the previous address again. Nothing needs to be paired or saved again.
+- To move to the new one, create an install code with `docker compose exec passknock passknock install-code`, register the phone there, pair the extension again and give your agent the new MCP address.
+
+## Update and back up
 
 ```bash
 git pull
@@ -163,21 +204,52 @@ docker compose pull
 docker compose up -d --wait
 ```
 
-서버를 먼저 올리고 확장을 나중에 올린다. 새 확장은 새 서버와 써야 한다. 확장은 새 zip 을 같은 폴더에 풀고 `chrome://extensions` 에서 새로고침한다.
+Update the server first and the extension after it. If the server is too old for the extension, the extension settings and the status your AI receives (`server_outdated`) say so. For the extension, unzip the new zip into the same folder and reload it in `chrome://extensions`.
 
-DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다.
+The database and notification keys are in the Compose volume `data` (`/data`). The Tailscale login is in the volume `tailscale-state`.
 
-## 알려진 한계
+## OIDC
 
-- 서버가 내주는 휴대폰 웹을 바꿔치기할 수 있는 사람은 승인하는 순간의 값을 볼 수 있다. 직접 입력할 때와 같다.
-- 휴대폰을 바꾸거나 브라우저 데이터를 지우면 다시 입력해야 한다.
-- 스스로 다시 열리지 않는 앞 판의 휴대폰 화면을 켜 둔 채 서버를 올리면, 그 화면이 다시 묻는 요청에서 멈출 수 있다. 닫았다 열면 이어진다.
-- `submitted` 는 로그인 성공을 뜻하지 않아, 사이트가 알아볼 수 없게 거절하면 틀린 값이 저장될 수 있다. 「직접 입력」으로 바꾼다.
-- 사이트가 아이디를 기억해 비밀번호만 물었고 저장된 값도 없으면 저장하지 않는다.
-- 거절한 호스트의 10분 쉬기와 시간당 건수는 서버를 다시 띄우면 처음부터 센다.
-- 알림은 서버가 푸시 서비스로 직접 나갈 수 있어야 간다. HTTP 프록시는 거치지 않는다.
-- 캡차, 패스키, 다른 출처의 iframe 안 로그인, `sessionStorage` 에만 세션을 두는 사이트는 되지 않는다.
+Optional. With OIDC, registering a phone takes a login by an allowed user as well as the install code. Create a web client with a client secret at your provider.
 
-## 라이선스
+| Item | Value |
+|---|---|
+| redirect URI | `https://passknock.example.com/auth/callback` |
+| scope | `openid email` |
+| ID token signature | RS256, ES256, EdDSA |
+
+Set the four `PASSKNOCK_OIDC_ISSUER`, `PASSKNOCK_OIDC_CLIENT_ID`, `PASSKNOCK_OIDC_CLIENT_SECRET` and `PASSKNOCK_ALLOWED_USERS` in `.env` and run `docker compose up -d --wait`. Leave all four empty to run without OIDC. With only some of them set, the server does not start.
+
+## Reverse proxy
+
+Send the whole public address to `PASSKNOCK_HOST_PORT`. The proxy must pass the WebSocket upgrade (`/extension`) and wait more than 60 seconds for a response.
+
+## Environment variables
+
+| Name | Value |
+|---|---|
+| `PASSKNOCK_PUBLIC_URL` | The address phones and extensions connect to, such as `https://passknock.example.com`. Empty with Tailscale |
+| `PASSKNOCK_OIDC_ISSUER` | The provider's issuer URL (`https`) |
+| `PASSKNOCK_OIDC_CLIENT_ID` | client id |
+| `PASSKNOCK_OIDC_CLIENT_SECRET` | client secret |
+| `PASSKNOCK_ALLOWED_USERS` | Allowed users, comma separated. A value with `@` is a verified email, otherwise a `sub` |
+| `PASSKNOCK_TAILSCALE_SOCKET` | The Tailscale socket the address is read from when `PASSKNOCK_PUBLIC_URL` is empty. `docker-compose.tailscale.yml` sets it |
+| `PASSKNOCK_HOST_PORT` | The port the server opens. 8080 when empty |
+| `PASSKNOCK_IMAGE` | The image to run. `ghcr.io/sandcorporation/passknock:latest` when empty |
+| `PASSKNOCK_DB` | Database file. `/data/passknock.db` in the image |
+| `PASSKNOCK_PORT` | The server process's port. 8080 in the image |
+
+## Known limits
+
+- Whoever can swap the phone web app the server serves can see the value at the moment you approve, the same as when you type it.
+- If you change phones or clear browser data, you have to enter the values again.
+- If a phone screen from an older version that does not reload itself stays open while you update the server, it can stall on a request that asks again. Close and reopen it.
+- `submitted` does not mean the login worked, so a wrong value can be saved if a site rejects it in a way passknock cannot see. Replace it with "Type it instead".
+- Nothing is saved when a site remembered the username, asked only for the password and no value was saved before.
+- The 10-minute pause for a denied host and the hourly count start over when the server restarts.
+- Notifications need the server to reach the push service directly. It does not go through an HTTP proxy.
+- Captchas, passkeys, logins inside a cross-origin iframe and sites that keep the session only in `sessionStorage` do not work.
+
+## License
 
 [Apache-2.0](LICENSE)
