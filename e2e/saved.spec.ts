@@ -184,6 +184,7 @@ test('저장을 쓰는 화면의 칸은 암호 관리자가 알아보지 못하�
     await expect(input).toHaveAttribute('autocomplete', 'off');
     await expect(input).toHaveAttribute('autocorrect', 'off');
     await expect(input).toHaveAttribute('spellcheck', 'false');
+    await expect(input).toHaveAttribute('autocapitalize', 'none');
     await expect(input).not.toHaveAttribute('name');
     expect(await input.getAttribute('id')).not.toMatch(/user|pass|login/i);
   }
