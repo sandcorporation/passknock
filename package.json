@@ -13,7 +13,8 @@
     "lint": "eslint .",
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
-    "e2e": "node scripts/build.ts && playwright test -c e2e/playwright.config.ts"
+    "e2e": "node scripts/build.ts && playwright test -c e2e/playwright.config.ts",
+    "pack:extension": "node scripts/build.ts && node scripts/pack-extension.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

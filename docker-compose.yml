@@ -1,0 +1,18 @@
+services:
+  passknock:
+    image: ${PASSKNOCK_IMAGE:-ghcr.io/sandcorporation/passknock:latest}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "${PASSKNOCK_HOST_PORT:-8080}:8080"
+    environment:
+      PASSKNOCK_PUBLIC_URL: ${PASSKNOCK_PUBLIC_URL:?PASSKNOCK_PUBLIC_URL 가 필요합니다}
+      PASSKNOCK_OIDC_ISSUER: ${PASSKNOCK_OIDC_ISSUER:-}
+      PASSKNOCK_OIDC_CLIENT_ID: ${PASSKNOCK_OIDC_CLIENT_ID:-}
+      PASSKNOCK_OIDC_CLIENT_SECRET: ${PASSKNOCK_OIDC_CLIENT_SECRET:-}
+      PASSKNOCK_ALLOWED_USERS: ${PASSKNOCK_ALLOWED_USERS:-}
+    volumes:
+      - data:/data
+
+volumes:
+  data:

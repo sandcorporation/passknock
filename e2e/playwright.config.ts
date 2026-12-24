@@ -8,6 +8,6 @@ export default defineConfig({
   retries: 0,
   // 시험 하나는 3초 안에 끝난다. 넘으면 한도를 늘리지 않고 원인을 줄인다.
   timeout: 3_000,
-  reporter: 'list',
+  reporter: process.env.CI ? [['list'], ['junit', { outputFile: '../test-results/e2e.xml' }]] : 'list',
   use: { trace: 'retain-on-failure' },
 });

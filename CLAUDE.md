@@ -10,10 +10,13 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 | `server/web/` | 휴대폰 웹 |
 | `extension/src/` | `login`(순서) · `tabs`(전용 탭) · `page/`(칸 찾기·입력) · `connection`(서버) · `browser`(시험용 경계) |
 | `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/` |
+| `scripts/ci/` | PR 검사의 계획·판정(`gate.ts`), 공개 저장소 검사, actionlint, 이미지 확인 |
 
 ## 명령 (Node 24, `corepack enable` 뒤 `pnpm install`)
 - `pnpm lint` · `pnpm typecheck` · `pnpm test`(단위) · `pnpm e2e`(묶기 포함)
 - `pnpm build` 확장 `extension/dist`, 휴대폰 웹 `server/web/dist`
+- `pnpm pack:extension` `dist/passknock-extension.zip` · `scripts/ci/actionlint.sh` · `node scripts/ci/public-check.ts` · `scripts/ci/image-smoke.sh`(도커)
+- compose 는 `.env.example` 의 키. 이미지 안에서도 protocol 은 workspace 링크로 둔다
 - `pnpm start` 환경변수 `PASSKNOCK_PUBLIC_URL`, `PASSKNOCK_DB`, `PASSKNOCK_PORT`(기본 8080)
 - 서버는 묶지 않고 Node 타입 지우기로 돈다: import 는 `.ts` 확장자, `enum`·매개변수 속성 금지
 
