@@ -30,6 +30,8 @@ export const StatusReason = z.enum([
   'rate_limited',
   // failed: 값을 넣은 뒤에도 단추가 켜지지 않아 누르지 않음
   'button_disabled',
+  // failed: 서버가 확장보다 오래돼 로그인을 시작하지 않음
+  'server_outdated',
   // denied: 휴대폰에서 닫음, 거절한 호스트를 쉬는 중. 까닭이 없으면 휴대폰에서 거절
   'closed',
   'cooldown',

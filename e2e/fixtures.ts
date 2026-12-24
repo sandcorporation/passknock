@@ -18,6 +18,7 @@ import {
 import { deviceIdOf } from '@passknock/protocol';
 import { startFakeOidc } from '../server/test/fake-oidc.ts';
 import { deviceKeyOf, matchAndApprove, openSettings, registerPhone, startPairing, type BrowserDevice } from './devices.ts';
+import { RELEASE_EXTENSION, startReleaseServer } from './release.ts';
 import { startServer, type ServerProcess } from './server-process.ts';
 import { startSite, type Site } from './site/server.ts';
 
@@ -51,8 +52,8 @@ interface Rig {
   newPhone(): Promise<Page>;
   /** MCP 도구를 부르고 구조화된 결과를 준다. */
   mcp(tool: string, args: Record<string, string>): Promise<LoginState>;
-  /** 서버를 다시 띄우고 확장이 스스로 붙을 때까지 */
-  restart(): Promise<void>;
+  /** 서버를 다시 띄우고 확장이 스스로 붙을 때까지. `changes` 는 바꿀 환경변수다. */
+  restart(changes?: Record<string, string>): Promise<void>;
   /** 지금 서버가 확장에 보낸 요청의 수 */
   opened(): number;
 }
@@ -109,13 +110,25 @@ async function holdReconnect(extension: Worker): Promise<() => Promise<void>> {
   return () => extension.evaluate(() => (globalThis as unknown as { releaseReconnect(): Promise<void> }).releaseReconnect());
 }
 
+interface RigOptions {
+  ignoreDefaultArgs?: string[];
+  /** 압축을 푼 확장의 폴더 */
+  extensionPath?: string;
+  serve?: (databasePath: string, env: Record<string, string>) => Promise<ServerProcess>;
+  env?: Record<string, string>;
+}
+
 /** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 페어링은 화면으로 한다. */
-async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: string[] = []): Promise<void> {
+async function withRig(
+  use: (rig: Rig) => Promise<void>,
+  { ignoreDefaultArgs = [], extensionPath = EXTENSION, serve = startServer, env = {} }: RigOptions = {},
+): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
   const databasePath = join(directory, 'passknock.db');
   const site = await startSite();
   const oidc = await startFakeOidc();
-  const server = await startServer(databasePath, {
+  const server = await serve(databasePath, {
+    ...env,
     PASSKNOCK_OIDC_ISSUER: oidc.issuer,
     PASSKNOCK_OIDC_CLIENT_ID: oidc.clientId,
     PASSKNOCK_OIDC_CLIENT_SECRET: oidc.clientSecret,
@@ -124,7 +137,7 @@ async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: stri
   const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
     channel: 'chromium',
     ignoreDefaultArgs,
-    args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
+    args: [`--disable-extensions-except=${extensionPath}`, `--load-extension=${extensionPath}`],
   });
   const phoneBrowser = await chromium.launch();
   const extension = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
@@ -132,7 +145,8 @@ async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: stri
   const phone = await newPhone();
 
   // 첫 휴대폰은 화면에서 로그인하고 서버가 낸 설치 코드로 등록한다.
-  const installCode = /Install code: (\S+)/.exec(server.logs.join('\n'))![1]!;
+  // 지금 릴리스의 이미지는 앞의 글로 낸다.
+  const installCode = /(?:설치 코드|Install code): (\S+)/.exec(server.logs.join('\n'))![1]!;
   await registerPhone(phone, server.url, installCode);
   const settings = await context.newPage();
   await openSettings(extension, settings);
@@ -166,10 +180,10 @@ async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: stri
       if (tool === 'request_login' && state.status === 'pending') opened++;
       return state;
     },
-    async restart() {
+    async restart(changes) {
       const from = server.logs.length;
       const reconnect = await holdReconnect(extension);
-      await server.restart();
+      await server.restart(changes);
       opened = 0;
       await reconnect();
       await server.logged(connected, from);
@@ -254,6 +268,12 @@ async function withStack(rig: Rig, use: (stack: Stack) => Promise<void>): Promis
 interface Fixtures {
   stack: Stack;
   freshStack: Stack;
+  /** 형식 0 까지만 받는다고 알리는 서버 */
+  outdatedStack: Stack;
+  /** 지금 릴리스의 서버 이미지와 새 확장 */
+  releaseServerStack: Stack;
+  /** 지금 릴리스의 확장 zip 과 새 서버 */
+  releaseExtensionStack: Stack;
   cachingStack: Stack;
   /** 가상 인증기의 PRF */
   hasPrf: boolean;
@@ -299,7 +319,26 @@ export const test = base.extend<Fixtures, { rig: Rig }>({
    */
   cachingStack: [
     // eslint-disable-next-line no-empty-pattern
-    async ({}, use) => withRig((rig) => withStack(rig, use), ['--disable-back-forward-cache']),
+    async ({}, use) =>
+      withRig((rig) => withStack(rig, use), { ignoreDefaultArgs: ['--disable-back-forward-cache'] }),
+    { timeout: 10_000 },
+  ],
+
+  outdatedStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { env: { E2E_SERVER_MAX_FORMAT: '0' } }),
+    { timeout: 10_000 },
+  ],
+
+  releaseServerStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { serve: startReleaseServer }),
+    { timeout: 10_000 },
+  ],
+
+  releaseExtensionStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { extensionPath: RELEASE_EXTENSION }),
     { timeout: 10_000 },
   ],
 });

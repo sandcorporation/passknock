@@ -10,6 +10,8 @@ const ALARM_MINUTES = 0.5;
 
 const deviceKey = loadOrCreateDeviceKey();
 let connection: Connection | undefined;
+/** 지금 서버가 이 확장의 메시지 형식을 받지 않는다. */
+let serverOutdated = false;
 
 function after(ms: number, run: () => void): () => void {
   const timer = setTimeout(run, ms);
@@ -36,6 +38,7 @@ async function phonePublicKey(deviceId: string): Promise<string | undefined> {
 const logins = createLogins({
   browser: chromeBrowser,
   send: (message) => connection?.send(message),
+  serverOutdated: () => serverOutdated,
   deviceKey: () => deviceKey,
   pinnedPublicKey: phonePublicKey,
   // 페어링의 서버 주소와 같은 개발 설정 하나다. 켠 적이 없으면 꺼져 있다.
@@ -61,6 +64,11 @@ async function reconnect(): Promise<void> {
           open: webSocket,
           after,
           holding: logins.holding,
+          // 설정 화면이 읽는다.
+          outdated: (value) => {
+            serverOutdated = value;
+            void chrome.storage.local.set({ serverOutdated: value });
+          },
           ready: logins.resend,
           login: onLogin,
           // 서비스 워커가 다시 켜져도 붙지 않게 저장한다. 다시 페어링할 때 지운다.

@@ -26,6 +26,7 @@ const OUTCOME =
   '"rejected" means the site refused the id or password three times (the user gets two retries on the phone). ' +
   '"unsupported" reasons: no_fields, no_button, iframe, captcha, passkey, insecure_address (not https, or an IP address). ' +
   '"failed" with button_disabled: the submit button stayed disabled, so nothing was submitted. ' +
+  '"failed" with server_outdated: nothing was opened because the passknock server is older than the browser extension; ask the user to update the server, then request again. ' +
   'reason: cooldown (the user declined this host recently), closed (the user dismissed it, maybe after signing in on the PC), ' +
   'busy (another request is open), rate_limited, cancelled.';
 

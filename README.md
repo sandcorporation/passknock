@@ -163,7 +163,7 @@ docker compose pull
 docker compose up -d --wait
 ```
 
-서버를 먼저 올리고 확장을 나중에 올린다. 새 확장은 새 서버와 써야 한다. 확장은 새 zip 을 같은 폴더에 풀고 `chrome://extensions` 에서 새로고침한다.
+서버를 먼저 올리고 확장을 나중에 올린다. 서버가 확장보다 오래돼 맞출 수 없으면 확장 설정과 AI 가 받는 상태(`server_outdated`)에 나온다. 확장은 새 zip 을 같은 폴더에 풀고 `chrome://extensions` 에서 새로고침한다.
 
 DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다.
 

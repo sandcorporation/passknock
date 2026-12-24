@@ -36,11 +36,19 @@ let pending: PendingPairing | undefined;
 
 async function render(): Promise<void> {
   const server = await pairedServer();
-  const { rejected, untrustedPhone } = await chrome.storage.local.get(['rejected', 'untrustedPhone']);
+  const { rejected, untrustedPhone, serverOutdated } = await chrome.storage.local.get([
+    'rejected',
+    'untrustedPhone',
+    'serverOutdated',
+  ]);
   state.textContent = !server ? '페어링 안 됨' : `${rejected ? '연결 거절됨' : '페어링됨'}: ${server}`;
   start.textContent = server ? '다시 페어링' : '페어링';
   if (server && !address.value) address.value = server;
-  alertLine.textContent = untrustedPhone ? '확인되지 않은 휴대폰의 답을 거절했습니다' : '';
+  alertLine.textContent = serverOutdated
+    ? '서버를 갱신하세요'
+    : untrustedPhone
+      ? '확인되지 않은 휴대폰의 답을 거절했습니다'
+      : '';
 }
 
 /** 앞 화면이 남긴 페어링을 거둔다. */
@@ -98,7 +106,7 @@ async function pair(server: string): Promise<void> {
   await replacePins(server, [result.approver]);
   await syncPins(server, { deviceId: key.deviceId, kind: 'extension' }, deviceCall(server, key)).catch(() => {});
   await chrome.action.setBadgeText({ text: '' });
-  await chrome.storage.local.remove('untrustedPhone');
+  await chrome.storage.local.remove(['untrustedPhone', 'serverOutdated']);
   // 서비스 워커는 이 값이 바뀌면 다시 연결한다. 앞에서 서버가 거절했던 표시도 지운다.
   await chrome.storage.local.set({ pairedAt: Date.now(), rejected: false });
   notice.textContent = '';
@@ -134,7 +142,7 @@ addEventListener('pagehide', () => {
   if (pending) void cancelPairing(pending.server, pending.pairingId);
 });
 chrome.storage.onChanged.addListener((changes, area) => {
-  if (area === 'local' && (changes.untrustedPhone || changes.rejected)) void render();
+  if (area === 'local' && (changes.untrustedPhone || changes.rejected || changes.serverOutdated)) void render();
 });
 
 void (async () => {

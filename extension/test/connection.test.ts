@@ -2,6 +2,8 @@
 import {
   deviceIdOf,
   generateSigningKey,
+  MESSAGE_FORMAT,
+  SOCKET_BAD_SIGNATURE,
   SOCKET_REJECTED,
   type ExtensionMessage,
   type ServerMessage,
@@ -17,6 +19,7 @@ async function setup() {
   let readied = 0;
   let rejected = 0;
   const logins: string[] = [];
+  const outdated: boolean[] = [];
   const sockets: { messages: ExtensionMessage[]; closed: boolean; on: Parameters<ConnectionDeps['open']>[1] }[] = [];
   const connection = connect('https://passknock.example.com', key, {
     open: (_address, on) => {
@@ -36,6 +39,7 @@ async function setup() {
       return () => timers.delete(timer);
     },
     holding: () => ['r1'],
+    outdated: (value) => void outdated.push(value),
     ready: () => void readied++,
     login: (message) => void logins.push(message.type),
     rejected: () => void rejected++,
@@ -52,15 +56,15 @@ async function setup() {
     return timer!.ms;
   };
   /** challenge 를 받아 auth 를 보낼 때까지 기다리고 ready 를 준다. */
-  const logIn = async () => {
+  const logIn = async (maxFormat?: number) => {
     const authed = new Promise<void>((resolve) => (sent = resolve));
-    receive({ v: 1, type: 'challenge', nonce: 'nonce' });
+    receive({ v: 1, type: 'challenge', nonce: 'nonce', maxFormat });
     await authed;
     receive({ v: 1, type: 'ready' });
   };
   const types = () => socket().messages.map((message) => message.type);
   const counts = { readied: () => readied, rejected: () => rejected, waiting: () => timers.size };
-  return { connection, sockets, socket, receive, elapse, logIn, types, logins, ...counts };
+  return { connection, sockets, socket, receive, elapse, logIn, types, logins, outdated, ...counts };
 }
 
 describe('서버 연결', () => {
@@ -126,6 +130,40 @@ describe('서버 연결', () => {
     expect(run.waiting()).toBe(0);
     run.connection.ensure();
     expect(run.sockets).toHaveLength(1);
+  });
+
+  it('서명이 안 맞아 닫히면 거절로 보지 않고 다시 붙는다', async () => {
+    const run = await setup();
+    run.socket().on.close(SOCKET_BAD_SIGNATURE);
+    expect(run.rejected()).toBe(0);
+    run.elapse();
+    expect(run.sockets).toHaveLength(2);
+    await run.logIn();
+    expect(run.readied()).toBe(1);
+  });
+
+  it('범위를 알리지 않는 서버는 지금 형식으로 보고, 그 서버가 모르는 까닭은 싣지 않는다', async () => {
+    const run = await setup();
+    await run.logIn();
+    expect(run.outdated).toEqual([false]);
+    run.connection.send({ v: 1, type: 'login.status', requestId: 'r1', status: 'failed', reason: 'server_outdated' });
+    run.connection.send({ v: 1, type: 'login.status', requestId: 'r2', status: 'failed', reason: 'button_disabled' });
+    expect(run.socket().messages.slice(1)).toStrictEqual([
+      { v: 1, type: 'login.status', requestId: 'r1', status: 'failed' },
+      { v: 1, type: 'login.status', requestId: 'r2', status: 'failed', reason: 'button_disabled' },
+    ]);
+  });
+
+  it('알린 범위가 모자라면 오래된 서버로 보고, 갱신된 서버에 다시 붙으면 풀린다', async () => {
+    const run = await setup();
+    await run.logIn(MESSAGE_FORMAT - 1);
+    run.connection.send({ v: 1, type: 'login.status', requestId: 'r1', status: 'failed', reason: 'server_outdated' });
+    expect(run.socket().messages.at(-1)).toMatchObject({ reason: 'server_outdated' });
+    run.socket().on.close(1006);
+    run.elapse();
+    await run.logIn(MESSAGE_FORMAT);
+    expect(run.outdated).toEqual([true, false]);
+    expect(run.rejected()).toBe(0);
   });
 
   it('버린 소켓의 늦은 알림은 무시한다', async () => {

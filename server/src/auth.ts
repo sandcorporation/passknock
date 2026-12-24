@@ -68,13 +68,15 @@ export function unknownDevice(db: Database, headers: IncomingHttpHeaders): Unkno
   return typeof id === 'string' && db.device(id) ? undefined : { v: PROTOCOL_VERSION, error: 'unknown_device' };
 }
 
+/** 모르는 확장(폐기 포함)과, 등록됐는데 서명이 안 맞는 것은 확장의 반응이 달라 나눠 알린다. */
 export async function authenticateSocket(
   { db, audience }: DeviceAuth,
   auth: { deviceId: string; signature: string; nonce: string },
-): Promise<Device | undefined> {
+): Promise<Device | 'unknown_device' | 'bad_signature'> {
   const device = db.device(auth.deviceId);
-  if (device?.kind !== 'extension') return undefined;
+  if (device?.kind !== 'extension') return 'unknown_device';
   const ok = await verify(device.publicKey, auth.signature, socketAuthBytes(audience, auth.nonce));
   // 검증하는 사이에 폐기했으면 받지 않는다.
-  return ok && db.device(device.id) ? device : undefined;
+  if (!db.device(device.id)) return 'unknown_device';
+  return ok ? device : 'bad_signature';
 }

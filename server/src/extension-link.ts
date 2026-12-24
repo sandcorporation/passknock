@@ -3,7 +3,9 @@ import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import {
   ExtensionMessage,
+  MESSAGE_FORMAT,
   PROTOCOL_VERSION,
+  SOCKET_BAD_SIGNATURE,
   SOCKET_REJECTED,
   type SealedAnswer,
   type ServerMessage,
@@ -93,7 +95,8 @@ export class ExtensionLink implements ExtensionGateway {
       if (message.type === 'auth') {
         if (deviceId) return ws.terminate();
         const device = await authenticateSocket(this.#auth, { ...message, nonce });
-        if (!device) return ws.close(SOCKET_REJECTED);
+        if (device === 'unknown_device') return ws.close(SOCKET_REJECTED);
+        if (device === 'bad_signature') return ws.close(SOCKET_BAD_SIGNATURE);
         if (ws.readyState !== WebSocket.OPEN) return ws.terminate();
         heard();
         deviceId = device.id;
@@ -126,7 +129,8 @@ export class ExtensionLink implements ExtensionGateway {
       this.#sockets.delete(deviceId);
       this.#requests?.disconnected(deviceId);
     });
-    ws.send(JSON.stringify({ v: PROTOCOL_VERSION, type: 'challenge', nonce } satisfies ServerMessage));
+    const challenge: ServerMessage = { v: PROTOCOL_VERSION, type: 'challenge', nonce, maxFormat: MESSAGE_FORMAT };
+    ws.send(JSON.stringify(challenge));
   }
 }
 

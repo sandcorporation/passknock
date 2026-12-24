@@ -122,7 +122,7 @@ export async function startApp(options: Pick<AppOptions, 'pushTransport' | 'log'
       const reply = await next();
       if (reply.type !== 'pong') throw new Error(`pong 대신 ${reply.type}`);
     };
-    return { socket, next, send, closed, inbox, heard };
+    return { socket, challenge, next, send, closed, inbox, heard };
   }
 
   type Link = Awaited<ReturnType<typeof openSocket>>;

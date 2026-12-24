@@ -22,6 +22,8 @@ const MAX_REFUSALS = 3;
 export interface LoginDeps {
   browser: Browser;
   send(message: ExtensionMessage): void;
+  /** 서버가 오래돼 로그인을 맡지 않는다. */
+  serverOutdated(): boolean;
   deviceKey(): Promise<DeviceKey>;
   pinnedPublicKey(deviceId: string): Promise<string | undefined>;
   /** 개발 설정. 켜야 `localhost` 를 받는다. */
@@ -174,6 +176,7 @@ export function createLogins(deps: LoginDeps) {
     active.set(requestId, login);
     login.cancelExpiry = deps.after(expiresAt - deps.now(), () => void finish(requestId, login, 'expired'));
     try {
+      if (deps.serverOutdated()) return await finish(requestId, login, 'failed', 'server_outdated');
       if (await refused(url)) return await finish(requestId, login, 'unsupported', 'insecure_address');
       const tab = await deps.browser.open(url);
       if (active.get(requestId) !== login) return await tab.close();
