@@ -1,0 +1,13 @@
+{
+  "name": "passknock-exp",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "site": "node site/server.mjs",
+    "test:local": "node test/local.mjs",
+    "test:public": "node test/public.mjs"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
+  }
+}
