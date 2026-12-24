@@ -9,12 +9,12 @@ async function changeAndRevert(stack: Stack): Promise<void> {
   const id = await deviceIdOf(keys.extension.publicKey);
   const authenticator = await addAuthenticator(phone, true);
   const { url } = stack.address();
-  const restore = await shortenQuiet(stack);
+  // 문서를 옮기는 사이트이고 확장의 판단 시간은 보지 않아, 시험 끝까지 당겨 둔다.
+  await shortenQuiet(stack);
   const first = await request(stack, url);
   await enter(await confirm(stack), { username: MARK.username, password: MARK.password });
   await expect(ended(stack, first.id)).resolves.toEqual({ id: first.id, status: 'submitted' });
   await expect(phone.getByRole('status')).toHaveText('제출');
-  await restore();
 
   // 같은 서버에 그대로 닿지만 서명에 묶인 출처가 다르다.
   const moved = server.url.replace('localhost', '127.0.0.1');

@@ -15,6 +15,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 
 ## 명령 (Node 24, `corepack enable` 뒤 `pnpm install`)
 - `pnpm lint` · `pnpm typecheck` · `pnpm test`(단위) · `pnpm e2e`(묶기·지금 릴리스 받기 포함, 도커 필요)
+- `pnpm store:shots` 스토어 그림(`docs/store/images/`)을 다시 찍는다(`e2e/store-shots.ts`, `openssl` 필요. 시험·PR 검사에는 없다)
 - 가짜 OIDC 는 `server/test/fake-oidc.ts`(단위·e2e 공용)
 - `pnpm build` 확장 `extension/dist`, 휴대폰 웹 `server/web/dist`
 - `pnpm pack:extension` `dist/passknock-extension.zip`(스토어에도 내는 것, 버전 `1.0.<커밋 수>`. 스토어 글·개인정보는 `docs/store/`, 권한을 바꾸면 함께) · `scripts/ci/actionlint.sh` · `node scripts/ci/public-check.ts` · `node scripts/ci/sea-smoke.ts`(build 뒤, 단일 실행 파일로 묶어 띄우기) · `scripts/ci/image-smoke.sh`(도커)

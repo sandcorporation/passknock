@@ -15,7 +15,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "e2e": "node scripts/build.ts && node e2e/release.ts && playwright test -c e2e/playwright.config.ts",
-    "pack:extension": "node scripts/build.ts && node scripts/pack-extension.ts"
+    "pack:extension": "node scripts/build.ts && node scripts/pack-extension.ts",
+    "store:shots": "node scripts/build.ts && node e2e/store-shots.ts"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
