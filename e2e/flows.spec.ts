@@ -191,6 +191,20 @@ for (const [name, path] of [
   });
 }
 
+/** 전용 탭에 주입한 스크립트의 타이머가 바로 돌게 한다. 확장의 세계라 사이트의 타이머는 그대로다. */
+async function skipTimers(stack: Stack, url: string): Promise<void> {
+  await stack.extension.evaluate(async (address) => {
+    const tab = (await chrome.tabs.query({})).find((found) => found.url === address);
+    await chrome.scripting.executeScript({
+      target: { tabId: tab!.id! },
+      func: () => {
+        const real = globalThis.setTimeout;
+        globalThis.setTimeout = ((run: () => void) => real(run, 0)) as typeof setTimeout;
+      },
+    });
+  }, url);
+}
+
 for (const [name, path, state] of [
   ['끝내 켜지지 않으면', '/stuck/', { status: 'failed', reason: 'button_disabled' }],
   ['켜지며 폼이 다른 출처로 바뀌면', '/swap/', { status: 'failed' }],
@@ -199,7 +213,10 @@ for (const [name, path, state] of [
   test(`꺼진 단추가 ${name} 누르지 않고 실패한다`, async ({ stack }) => {
     const url = at(stack, path);
     const login = await request(stack, url);
-    await enter(await confirm(stack), CREDENTIALS);
+    const phone = await confirm(stack);
+    // 끝내 켜지지 않는 단추는 한도가 지나야 끝난다. 한도를 당긴다.
+    if (state.reason) await skipTimers(stack, url);
+    await enter(phone, CREDENTIALS);
 
     await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, ...state });
     await login.closed;
