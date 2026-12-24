@@ -46,6 +46,14 @@ const LANGUAGES = [
 
 type Language = (typeof LANGUAGES)[number];
 
+/** 시험용 사이트의 내용을 가운데에 놓고 칸을 넓힌다. */
+const SITE_STYLE = `<style>
+body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center}
+h1{margin:0 0 12px}
+form{width:280px}
+input,button{box-sizing:border-box;width:100%;padding:10px;font-size:15px}
+</style>`;
+
 /** 화면을 찍는 크기와, 1280×800 그림에 놓는 크기 */
 interface Panel {
   width: number;
@@ -53,7 +61,7 @@ interface Panel {
   scale: number;
 }
 const SETTINGS: Panel = { width: 520, height: 640, scale: 1 };
-const SITE: Panel = { width: 400, height: 420, scale: 1.55 };
+const SITE: Panel = { width: 400, height: 300, scale: 1.55 };
 const PHONE: Panel = { width: 360, height: 640, scale: 1 };
 
 interface Shot {
@@ -111,7 +119,7 @@ strong{font-size:44px;line-height:1.1}
   await page.close();
 }
 
-/** `*.example.com` 의 TLS 를 끝내고 passknock 서버나 로그인 사이트로 넘긴다. 사이트의 글은 `texts` 대로 바꾼다. */
+/** `*.example.com` 의 TLS 를 끝내고 passknock 서버나 로그인 사이트로 넘긴다. 사이트의 글은 `texts` 대로 바꾸고 `SITE_STYLE` 을 더한다. */
 async function startProxy(directory: string, serverPort: number, sitePort: number, texts: Record<string, string>) {
   const [keyFile, certFile] = [join(directory, 'key.pem'), join(directory, 'cert.pem')];
   execFileSync(
@@ -139,7 +147,7 @@ async function startProxy(directory: string, serverPort: number, sitePort: numbe
       answer.on('data', (chunk: Buffer) => chunks.push(chunk));
       answer.on('end', () => {
         const body = Buffer.concat(chunks).toString().replace(translated, (found) => texts[found]!);
-        res.writeHead(answer.statusCode!, answer.headers).end(body);
+        res.writeHead(answer.statusCode!, answer.headers).end(body + SITE_STYLE);
       });
     });
     upstream.on('error', () => res.destroy());
