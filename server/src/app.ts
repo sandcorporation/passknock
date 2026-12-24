@@ -19,6 +19,8 @@ import { webFiles } from './static.ts';
 import { webLogin } from './web-login.ts';
 
 export interface AppOptions {
+  /** 이미 열어 둔 서버에 붙는다. 없으면 만든다. */
+  server?: Server;
   db: Database;
   publicUrl: string;
   /** 없으면 로그인 없이 설치 코드만으로 휴대폰을 등록한다. */
@@ -36,6 +38,7 @@ export interface App {
 }
 
 export function createApp({
+  server = createServer(),
   db,
   publicUrl,
   oidc,
@@ -63,7 +66,7 @@ export function createApp({
   const api = phoneApi(auth, requests, manageApi(auth, revocation(db, requests, link)), pairing, pushApi(db, push));
   const login = webLogin(auth, oidc, log, closing.signal, push.newPhone);
 
-  const server = createServer((req, res) => {
+  server.on('request', (req, res) => {
     // `//[` 처럼 주소로 읽히지 않는 경로는 여기서 던지면 프로세스가 끝난다.
     const url = URL.parse(req.url ?? '/', auth.audience);
     if (!url) return send(res, 400);

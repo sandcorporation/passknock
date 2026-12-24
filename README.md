@@ -77,6 +77,7 @@ docker compose logs passknock | grep 'Install code' | tail -n 1
 | `PASSKNOCK_OIDC_CLIENT_ID` | client id |
 | `PASSKNOCK_OIDC_CLIENT_SECRET` | client secret |
 | `PASSKNOCK_ALLOWED_USERS` | 허용할 사용자. 쉼표로 여럿. `@` 가 있으면 확인된 이메일, 없으면 `sub` |
+| `PASSKNOCK_TAILSCALE_SOCKET` | `PASSKNOCK_PUBLIC_URL` 이 비면 주소를 읽는 Tailscale 소켓. `docker-compose.tailscale.yml` 이 정한다 |
 | `PASSKNOCK_HOST_PORT` | 서버가 여는 포트. 비우면 8080 |
 | `PASSKNOCK_IMAGE` | 쓸 이미지. 비우면 `ghcr.io/sandcorporation/passknock:latest` |
 | `PASSKNOCK_DB` | DB 파일. 이미지에서는 `/data/passknock.db` |

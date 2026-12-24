@@ -96,7 +96,11 @@ export class ExtensionLink implements ExtensionGateway {
         if (deviceId) return ws.terminate();
         const device = await authenticateSocket(this.#auth, { ...message, nonce });
         if (device === 'unknown_device') return ws.close(SOCKET_REJECTED);
-        if (device === 'bad_signature') return ws.close(SOCKET_BAD_SIGNATURE);
+        if (device === 'bad_signature') {
+          // 공개 주소가 바뀌면 여기로 온다.
+          this.#log(`extension signature rejected ${message.deviceId}`);
+          return ws.close(SOCKET_BAD_SIGNATURE);
+        }
         if (ws.readyState !== WebSocket.OPEN) return ws.terminate();
         heard();
         deviceId = device.id;

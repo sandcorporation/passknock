@@ -9,10 +9,9 @@ import { DatabaseSync } from 'node:sqlite';
 import { API_HEADERS, apiSigningBytes, deviceIdOf, generateSigningKey, sign, type KeyPair } from '@passknock/protocol';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { generateVAPIDKeys } from 'web-push';
-import { createApp, type App } from '../src/app.ts';
 import { loadConfig } from '../src/config.ts';
 import { Database } from '../src/db.ts';
-import { installCodeAtStart, type StartCode } from '../src/install-code.ts';
+import { serve, type Serving } from '../src/serve.ts';
 import { startFakeOidc, type FakeOidc } from './fake-oidc.ts';
 
 /** 08464fb 의 `server/src/db.ts` 가 만들던 스키마. 지금 코드에서 가져오지 않는다. */
@@ -79,11 +78,11 @@ const now = Date.now();
 let oidc: FakeOidc;
 let directory: string;
 let db: Database;
-let app: App;
+let serving: Serving;
 let base: string;
 let phone: KeyPair;
 let extension: KeyPair;
-let start: StartCode;
+const logs: string[] = [];
 
 async function releasedDatabase(path: string): Promise<void> {
   const old = new DatabaseSync(path);
@@ -123,14 +122,13 @@ beforeAll(async () => {
     PASSKNOCK_ALLOWED_USERS: oidc.user.sub,
   });
   db = new Database(config.databasePath);
-  app = createApp({ db, publicUrl: config.publicUrl, oidc: config.oidc });
-  start = installCodeAtStart(db, now, config.oidc !== undefined);
-  await once(app.server.listen(0), 'listening');
-  base = `http://127.0.0.1:${(app.server.address() as AddressInfo).port}`;
+  serving = serve({ config, db, log: (line) => logs.push(line) });
+  await once(serving.server.listen(0), 'listening');
+  base = `http://127.0.0.1:${(serving.server.address() as AddressInfo).port}`;
 });
 
 afterAll(async () => {
-  await app.close();
+  await serving.close();
   db.close();
   await oidc.close();
   await rm(directory, { recursive: true, force: true });
@@ -152,7 +150,10 @@ async function signed(key: KeyPair, path: string): Promise<Response> {
 
 describe('앞 릴리스의 DB', () => {
   it('등록된 휴대폰과 확장, 알림 키가 그대로이고 설치 코드를 새로 내지 않는다', async () => {
-    expect(start).toEqual({ status: 'registered' });
+    expect(db.installCode()).toBeUndefined();
+    // 주소 기록이 없던 DB 는 경고 없이 이번 주소를 적는다.
+    expect(logs.join('\n')).not.toContain('WARNING');
+    expect(db.publicAddress()).toBe(PUBLIC_URL);
     expect((await signed(phone, '/api/requests')).status).toBe(200);
     expect((await signed(extension, '/devices/vouchers')).status).toBe(200);
     await expect((await signed(phone, '/api/push')).json()).resolves.toMatchObject({ publicKey: vapid.publicKey });

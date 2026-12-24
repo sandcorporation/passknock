@@ -91,24 +91,29 @@ export async function createToken(phone: Page, name: string, texts = ko): Promis
 /**
  * 확장이 다시 붙기 전에 두는 간격(0.5초부터 두 배)의 타이머를 붙잡아 둔다. 20초 신호와 긴 타이머는 그대로다.
  * 돌려준 함수는 원래대로 되돌리고, 붙잡은 다시 붙기를 바로 부른다. 서버가 뜬 뒤에 한 번만 붙어
- * 실패가 쌓인 웹소켓을 크롬이 늦추지 않는다.
+ * 실패가 쌓인 웹소켓을 크롬이 늦추지 않는다. `keep` 이면 그다음 다시 붙기도 붙잡는다.
  */
-async function holdReconnect(extension: Worker): Promise<() => Promise<void>> {
+export async function holdReconnect(extension: Worker): Promise<(keep?: boolean) => Promise<void>> {
   await extension.evaluate(() => {
     const real = globalThis.setTimeout;
-    const held = new Promise<() => void>((resolve) => {
-      const holding = (run: () => void, ms = 0) => (ms >= 500 && ms < 20_000 ? void resolve(run) : real(run, ms));
-      Object.assign(globalThis, { setTimeout: holding });
-    });
+    const held: (() => void)[] = [];
+    let arrived = () => {};
+    const holding = (run: () => void, ms = 0) => {
+      if (ms < 500 || ms >= 20_000) return real(run, ms);
+      held.push(run);
+      arrived();
+    };
     Object.assign(globalThis, {
-      releaseReconnect: async () => {
-        const run = await held;
-        globalThis.setTimeout = real;
-        run();
+      setTimeout: holding,
+      releaseReconnect: async (keep: boolean) => {
+        while (!held.length) await new Promise<void>((resolve) => (arrived = resolve));
+        if (!keep) globalThis.setTimeout = real;
+        held.shift()!();
       },
     });
   });
-  return () => extension.evaluate(() => (globalThis as unknown as { releaseReconnect(): Promise<void> }).releaseReconnect());
+  return (keep = false) =>
+    extension.evaluate((again) => (globalThis as unknown as { releaseReconnect(keep: boolean): Promise<void> }).releaseReconnect(again), keep);
 }
 
 interface RigOptions {

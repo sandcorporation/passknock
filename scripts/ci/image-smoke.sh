@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# 이미지가 compose 로 healthy 가 되고, 컨테이너를 다시 만들어도 DB 가 남는지 본다.
+# 이미지가 compose 로 healthy 가 되고(OIDC 없이도), 컨테이너를 다시 만들어도 DB 가 남는지 본다.
+# Tailscale 을 겹친 구성은 compose 설정만 본다. 로그인이 필요해 띄우지 않는다.
 # PASSKNOCK_IMAGE 를 주면 그 이미지를 쓰고, 없으면 여기서 굽고 끝에 지운다.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
@@ -26,7 +27,17 @@ cleanup() {
 }
 trap cleanup EXIT
 
-compose up -d "$build" --wait --wait-timeout 60
+# 겹친 구성은 passknock 의 포트를 열지 않는다.
+merged=$(compose -f docker-compose.yml -f docker-compose.tailscale.yml config)
+[[ $merged != *published:* ]]
+
+# OIDC 없이 공개 주소만으로 뜨고, 로그에 주소와 설치 코드를 낸다.
+PASSKNOCK_OIDC_ISSUER='' PASSKNOCK_OIDC_CLIENT_ID='' PASSKNOCK_OIDC_CLIENT_SECRET='' PASSKNOCK_ALLOWED_USERS='' \
+  compose up -d "$build" --wait --wait-timeout 60
+started=$(compose logs --no-color passknock)
+[[ $started == *"Public address: $PASSKNOCK_PUBLIC_URL"* && $started == *'Install code: '* ]]
+
+compose up -d --no-build --wait --wait-timeout 60
 test "$(compose exec -T passknock id -u)" != 0
 curl -fsS -o /dev/null "http://127.0.0.1:$port/"
 for path in app.js sw.js app.css manifest.webmanifest icon-192.png icon-512.png apple-touch-icon.png; do
@@ -38,4 +49,4 @@ before=$(compose ps -q passknock)
 compose up -d --no-build --force-recreate --wait --wait-timeout 60
 test "$(compose ps -q passknock)" != "$before"
 in_app "if (db.agentByTokenHash('smoke') !== 'smoke') process.exit(1)"
-echo "image-smoke: healthy, non-root, DB kept after recreate, passknock install-code"
+echo "image-smoke: healthy with and without OIDC, non-root, DB kept after recreate, passknock install-code, tailscale override publishes no port"

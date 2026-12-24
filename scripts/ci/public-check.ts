@@ -23,6 +23,10 @@ const PUBLIC_HOSTS = [
   'www.apache.org',
   'nodejs.org',
   'developer.chrome.com',
+  'tailscale.com',
+  'login.tailscale.com',
+  // compose 의 서비스 이름
+  'passknock',
 ];
 const RESERVED_SUFFIX = /\.(example|test|invalid|localhost|example\.com|example\.net|example\.org)$/;
 /** 문서용 대역과 자기 자신 */

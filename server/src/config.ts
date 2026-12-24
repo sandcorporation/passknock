@@ -6,9 +6,11 @@ export interface OidcConfig {
   allowedUsers: string[];
 }
 
+/** 휴대폰과 확장이 접속하는 출처(기기 서명에 묶인다), 또는 그것을 알려 줄 Tailscale 의 LocalAPI 소켓 */
+export type PublicAddress = { url: string } | { tailscaleSocket: string };
+
 export interface Config {
-  /** 휴대폰과 확장이 접속하는 출처. 기기 서명에 묶인다. */
-  publicUrl: string;
+  address: PublicAddress;
   databasePath: string;
   port: number;
   /** 없으면 설치 코드만으로 휴대폰을 등록한다. */
@@ -57,9 +59,16 @@ function oidcConfig(env: NodeJS.ProcessEnv): OidcConfig | undefined {
   };
 }
 
+/** 직접 넣은 주소가 이긴다. 소켓도 주소도 없으면 시작하지 않는다. */
+function publicAddress(env: NodeJS.ProcessEnv): PublicAddress {
+  const tailscaleSocket = env.PASSKNOCK_TAILSCALE_SOCKET;
+  if (!env.PASSKNOCK_PUBLIC_URL && tailscaleSocket) return { tailscaleSocket };
+  return { url: new URL(required(env, 'PASSKNOCK_PUBLIC_URL')).origin };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   return {
-    publicUrl: new URL(required(env, 'PASSKNOCK_PUBLIC_URL')).origin,
+    address: publicAddress(env),
     databasePath: required(env, 'PASSKNOCK_DB'),
     port: Number(env.PASSKNOCK_PORT ?? 8080),
     oidc: oidcConfig(env),

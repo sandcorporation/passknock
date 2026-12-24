@@ -134,6 +134,8 @@ export function webLogin(
         sessions.delete(sessionId);
         res.setHeader('set-cookie', sessionCookie.clear());
       }
+      // 설치 코드로 등록한 휴대폰은 지금 주소에 묶인다.
+      db.putPublicAddress(audience);
       log(`phone registered ${id}`);
       phoneAdded();
     }

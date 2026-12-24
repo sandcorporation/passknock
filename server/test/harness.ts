@@ -30,7 +30,7 @@ export const PUBLIC_URL = 'https://passknock.example.com';
 export const screenPath = ({ requestId, ephemeralKey }: RequestBundle, verb = 'answer') =>
   `/api/requests/${requestId}/${verb}?screen=${ephemeralKey}`;
 
-function fakeClock() {
+export function fakeClock() {
   let now = 1_800_000_000_000;
   const timers = new Set<{ at: number; ms: number; run: () => void }>();
   const watchers = new Set<() => void>();

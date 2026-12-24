@@ -69,7 +69,8 @@ export async function startServer(databasePath: string, env: Record<string, stri
   async function launch() {
     const from = logs.length;
     const child = spawn(process.execPath, ['--import', CONTROL, MAIN], {
-      env: { ...process.env, ...env, PASSKNOCK_PUBLIC_URL: url, PASSKNOCK_DB: databasePath, PASSKNOCK_PORT: String(port) },
+      // 공개 주소는 `restart` 로 바꿔 볼 수 있다.
+      env: { ...process.env, PASSKNOCK_PUBLIC_URL: url, ...env, PASSKNOCK_DB: databasePath, PASSKNOCK_PORT: String(port) },
       stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
     });
     collect(child);

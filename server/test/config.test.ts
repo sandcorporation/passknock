@@ -24,6 +24,16 @@ describe('설정', () => {
     expect(() => loadConfig({ ...env, [name]: '' })).toThrow(name);
   });
 
+  it('주소가 비고 Tailscale 소켓이 있으면 주소는 소켓에서 읽는다. 직접 넣은 주소가 이긴다', () => {
+    const socket = { PASSKNOCK_TAILSCALE_SOCKET: '/run/tailscaled.sock' };
+    for (const PASSKNOCK_PUBLIC_URL of ['', undefined]) {
+      expect(loadConfig({ ...env, ...socket, PASSKNOCK_PUBLIC_URL }).address).toEqual({
+        tailscaleSocket: '/run/tailscaled.sock',
+      });
+    }
+    expect(loadConfig({ ...env, ...socket }).address).toEqual({ url: 'https://passknock.example.com' });
+  });
+
   const oidcNames = Object.keys(env).filter((name) => !['PASSKNOCK_PUBLIC_URL', 'PASSKNOCK_DB'].includes(name));
   const without = (names: string[], value: string | undefined) => ({
     ...env,
