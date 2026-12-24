@@ -75,11 +75,13 @@ for (const { name, path, typed, after } of SHAPES) {
   test(`저장한 뒤 다음 요청은 승인 한 번으로 submitted 다: ${name}`, async ({ stack, authenticator }) => {
     const { url, host } = stack.address();
     const target = new URL(path, url).href;
+    const restore = await shortenQuiet(stack);
     const first = await request(stack, target);
     const phone = await confirm(stack);
     for (const values of typed) await enter(phone, values);
     await submitted(stack, first.id);
     await first.closed;
+    await restore();
 
     // 키도 원문도 디스크에 없고, 기기 키의 DB 는 그대로다.
     const found = await storedOn(phone);
@@ -210,6 +212,7 @@ test('A 를 승인한 뒤 저장값이 있는 출처 B 로 넘어가면 누르�
   await save(stack, a.url);
   const { phone } = stack;
   authenticator.touches.length = 0;
+  const restore = await shortenQuiet(stack);
 
   const login = await requestAgain(stack, new URL(`/hop/?to=${encodeURIComponent(new URL(b).origin)}`, a.url).href);
   await useSaved(phone);
@@ -223,6 +226,7 @@ test('A 를 승인한 뒤 저장값이 있는 출처 B 로 넘어가면 누르�
   await submitted(stack, login.id);
   expect(toB()).toEqual(['/hop/next']);
   expect(authenticator.touches).toEqual(['get']);
+  await restore();
 });
 
 test('비밀번호만 묻는 화면에서 저장값이 거절되면 새 값이 submitted 된 뒤 저장값이 바뀐다', async ({ stack, authenticator }) => {
@@ -232,6 +236,7 @@ test('비밀번호만 묻는 화면에서 저장값이 거절되면 새 값이 s
   const changed = { ...MARK, password: 'PKMARK-PASS-new' };
   stack.site.accounts.set(domain, changed);
   authenticator.touches.length = 0;
+  const restore = await shortenQuiet(stack);
 
   const login = await requestAgain(stack, new URL('/pw/', url).href);
   await useSaved(phone);
@@ -244,6 +249,7 @@ test('비밀번호만 묻는 화면에서 저장값이 거절되면 새 값이 s
   const again = await requestAgain(stack, url);
   await useSaved(phone);
   await submitted(stack, again.id);
+  await restore();
 });
 
 test('저장값으로 시작해 세 번 틀리면 rejected 다', async ({ stack, authenticator }) => {
