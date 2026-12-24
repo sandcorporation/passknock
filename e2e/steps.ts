@@ -26,20 +26,30 @@ export async function requestAgain(stack: Stack, url: string) {
 /** 휴대폰에서 처음 보는 주소를 확인한다. */
 export async function confirm(stack: Stack): Promise<Page> {
   await stack.phone.goto(stack.server.url);
-  await stack.phone.getByRole('button', { name: '주소 확인' }).click();
+  await tap(stack.phone, '주소 확인');
   return stack.phone;
 }
 
 /**
- * 휴대폰에 `label` 의 칸이 그려진 프레임에 알아챈다. Playwright 의 재시도는 간격이 0.5초까지 늘어,
+ * 휴대폰에 글이 `text` 인 `tag` 가 그려진 프레임에 알아챈다. Playwright 의 재시도는 간격이 0.5초까지 늘어,
  * 화면이 넘어갈 때마다 그만큼 늦게 알 수 있다.
  */
-export async function field(phone: Page, label: string) {
+export async function drawn(phone: Page, tag: 'label' | 'button', text: string): Promise<void> {
   await phone.waitForFunction(
-    (text) => [...document.querySelectorAll('label')].some((node) => node.textContent === text),
-    label,
+    ([selector, wanted]) => [...document.querySelectorAll(selector)].some((node) => node.textContent === wanted),
+    [tag, text] as const,
   );
+}
+
+export async function field(phone: Page, label: string) {
+  await drawn(phone, 'label', label);
   return phone.getByLabel(label);
+}
+
+/** 단추가 그려지는 대로 누른다. */
+export async function tap(phone: Page, name: string): Promise<void> {
+  await drawn(phone, 'button', name);
+  await phone.getByRole('button', { name }).click();
 }
 
 export async function enter(phone: Page, values: Partial<Record<keyof typeof LABELS, string>>): Promise<void> {
