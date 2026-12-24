@@ -36,6 +36,8 @@ interface Active {
   answering: boolean;
   /** 지금까지 낸 칸 */
   entered: Set<FieldKind>;
+  /** 처음 아이디를 물은 화면의 표식 */
+  idScreen?: string;
   cancelExpiry: () => void;
 }
 
@@ -49,12 +51,16 @@ const sameDocument = (view: PageView | undefined, bundle: RequestBundle): boolea
 const domainOf = (origin: string): string => registrableDomain(new URL(origin).hostname);
 
 /**
- * 낸 비밀번호를 같은 곳이 다시 묻거나, 아이디만 있는 화면으로 되돌리면 거절이다.
+ * 낸 뒤에 다시 칸이 보일 때의 판정. 없으면 이어 묻는다.
+ * 낸 비밀번호를 다시 묻으면 거절이다. 비밀번호를 낸 뒤의 아이디 칸만 있는 화면은
+ * 처음 아이디를 묻던 화면과 같을 때만 거절이고, 아니면 (뉴스레터 칸처럼) 더 물을 것이 없는 것으로 본다.
  * 인증번호를 다시 묻는 것은 거절로 보지 않고 다시 입력받는다.
  */
-function rejected(asked: FieldKind[], entered: Set<FieldKind>): boolean {
-  if (asked.includes('password')) return entered.has('password');
-  return asked.join() === 'username' && (entered.has('username') || entered.has('password'));
+function verdict({ entered, idScreen }: Active, next: PageView): 'rejected' | 'submitted' | undefined {
+  if (next.fieldKinds.includes('password')) return entered.has('password') ? 'rejected' : undefined;
+  if (next.fieldKinds.join() !== 'username') return undefined;
+  if (entered.has('password')) return next.screen === idScreen ? 'rejected' : 'submitted';
+  return entered.has('username') ? 'rejected' : undefined;
 }
 
 export function createLogins(deps: LoginDeps) {
@@ -140,6 +146,7 @@ export function createLogins(deps: LoginDeps) {
     const request = await signRequest(bundle, await deps.deviceKey());
     if (active.get(requestId) !== login) return;
     login.signed = { request, privateKey: ephemeral.privateKey };
+    if (view.fieldKinds.includes('username')) login.idScreen ??= view.screen;
     login.answering = false;
     deps.send({ v: PROTOCOL_VERSION, type: 'login.request', request });
   }
@@ -173,9 +180,8 @@ export function createLogins(deps: LoginDeps) {
     if (next.blocker && next.blocker !== 'iframe') return finish(requestId, login, 'unsupported', next.blocker);
     if (next.fieldKinds.length === 0) return finish(requestId, login, 'submitted');
     // 등록 도메인이 바뀌었으면 거절이 아니라 새로 묻는 화면이다. 서버가 휴대폰에서 다시 확인받는다.
-    if (domainOf(next.origin) === domainOf(before.origin) && rejected(next.fieldKinds, login.entered)) {
-      return finish(requestId, login, 'rejected');
-    }
+    const status = domainOf(next.origin) === domainOf(before.origin) ? verdict(login, next) : undefined;
+    if (status) return finish(requestId, login, status);
     await present(requestId, login, next);
   }
 
@@ -208,6 +214,7 @@ export function createLogins(deps: LoginDeps) {
       const next = await tab.submit(bundle.documentId, bundle, values);
       if (active.get(requestId) !== login) return;
       if (!next) return await finish(requestId, login, 'failed');
+      if (next === 'button_disabled') return await finish(requestId, login, 'failed', next);
       for (const kind of bundle.fieldKinds) login.entered.add(kind);
       await proceed(requestId, login, bundle, next);
     } catch {

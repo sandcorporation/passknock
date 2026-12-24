@@ -83,16 +83,46 @@ const anchorOf = (fields: Fields) => fields.password ?? fields.username ?? field
 const label = (element: HTMLElement) =>
   (element.innerText || (element as HTMLInputElement).value || element.getAttribute('aria-label') || '').trim();
 
+export const isDisabled = (element: HTMLElement) =>
+  element.matches(':disabled') || element.getAttribute('aria-disabled') === 'true';
+
+/**
+ * 누를 단추. 값을 넣어야 켜지는 화면이 있어 꺼진 단추도 단추다.
+ * 폼 안의 것이 밖의 것보다, 켜진 것이 꺼진 것보다, 폼의 보내기 단추가 이름으로 찾은 것보다 먼저다.
+ * 밖의 「로그인」 링크가 켜져 있어도 폼의 꺼진 단추를 기다린다.
+ */
 export function findButton(fields: Fields): HTMLElement | undefined {
-  const usable = (e: HTMLElement) => visible(e) && !(e as HTMLButtonElement).disabled && !BUTTON_SKIP.test(label(e));
-  const submit = [...(anchorOf(fields)?.form?.elements ?? [])].find(
+  const form = anchorOf(fields)?.form;
+  const submits = [...(form?.elements ?? [])].filter(
     (e): e is HTMLButtonElement | HTMLInputElement =>
-      (e instanceof HTMLButtonElement || e instanceof HTMLInputElement) && e.type === 'submit' && usable(e),
+      (e instanceof HTMLButtonElement || e instanceof HTMLInputElement) && e.type === 'submit',
   );
-  if (submit) return submit;
-  return all<HTMLElement>(PRESSABLE)
-    .filter(usable)
-    .find((e) => BUTTON_TEXT.test(label(e)));
+  const named = all<HTMLElement>(PRESSABLE).filter((e) => BUTTON_TEXT.test(label(e)));
+  const rank = (e: HTMLElement) => {
+    const submit = (submits as HTMLElement[]).includes(e);
+    return (submit || form?.contains(e) ? 4 : 0) + (isDisabled(e) ? 0 : 2) + (submit ? 1 : 0);
+  };
+  return [...submits, ...named]
+    .filter((e) => visible(e) && !BUTTON_SKIP.test(label(e)))
+    .sort((a, b) => rank(b) - rank(a))[0];
+}
+
+/**
+ * 처음 아이디를 묻던 화면으로 되돌아왔는지 가르는 표식: 문서 주소(질의는 뺀다), 아이디 칸, 그 폼, 단추의 글.
+ * 아이디 칸이 없으면 빈 글이다.
+ */
+export function screenOf(fields: Fields, button: HTMLElement | undefined): string {
+  const { username } = fields;
+  if (!username) return '';
+  const action = username.form?.getAttribute('action');
+  return JSON.stringify([
+    location.origin + location.pathname,
+    location.hash.startsWith('#/') ? location.hash.split('?')[0] : '',
+    action ? new URL(action, document.baseURI).pathname : '',
+    username.name || username.id,
+    username.type,
+    button ? label(button) : '',
+  ]);
 }
 
 /** 눌렀을 때 폼이 값을 보내는 출처. 폼이 없으면 문서의 출처. */

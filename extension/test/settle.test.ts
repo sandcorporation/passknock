@@ -9,6 +9,7 @@ const view = (documentId: string, fieldKinds: PageView['fieldKinds']): PageView 
   formOrigin: 'https://login.example.com',
   fieldKinds,
   hasButton: true,
+  screen: '',
 });
 
 /** 쌓인 알림이 다 돌 때까지 */

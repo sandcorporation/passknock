@@ -25,6 +25,7 @@ const OUTCOME =
   '"needs_code" means the user is still entering values on the phone: call wait_login again. ' +
   '"rejected" means the site asked for the same id or password again. ' +
   '"unsupported" reasons: no_fields, no_button, iframe, captcha, passkey, insecure_address (not https, or an IP address). ' +
+  '"failed" with button_disabled: the submit button stayed disabled, so nothing was submitted. ' +
   'reason: cooldown (the user declined this host recently), closed (the user dismissed it, maybe after signing in on the PC), ' +
   'busy (another request is open), rate_limited, cancelled.';
 

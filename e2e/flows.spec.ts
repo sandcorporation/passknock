@@ -174,3 +174,55 @@ test('요청이 다른 곳에서 끝나면 휴대폰의 입력 화면이 닫히�
   await expect(phone.getByLabel('비밀번호')).toHaveCount(0);
   await login.closed;
 });
+
+for (const [name, path] of [
+  ['입력하면 켜지는 단추', '/enable/'],
+  ['나중에 aria-disabled 가 풀리는 단추', '/enable/later'],
+  ['꺼진 단추 옆의 켜진 단추', '/enable/two'],
+] as const) {
+  test(`${name}를 눌러 로그인한다`, async ({ stack }) => {
+    const url = at(stack, path);
+    const login = await request(stack, url);
+    await enter(await confirm(stack), CREDENTIALS);
+
+    await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'submitted' });
+    await login.closed;
+    expect(stack.site.posts.filter((visit) => visit.host === new URL(url).host)).toHaveLength(1);
+  });
+}
+
+for (const [name, path, state] of [
+  ['끝내 켜지지 않으면', '/stuck/', { status: 'failed', reason: 'button_disabled' }],
+  ['켜지며 폼이 다른 출처로 바뀌면', '/swap/', { status: 'failed' }],
+  ['켜지기 전에 문서가 넘어가면', '/leave/', { status: 'failed' }],
+] as const) {
+  test(`꺼진 단추가 ${name} 누르지 않고 실패한다`, async ({ stack }) => {
+    const url = at(stack, path);
+    const login = await request(stack, url);
+    await enter(await confirm(stack), CREDENTIALS);
+
+    await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, ...state });
+    await login.closed;
+    expect(stack.site.posts.filter((visit) => visit.host.endsWith(new URL(url).host))).toEqual([]);
+  });
+}
+
+test('로그인한 뒤의 화면에 이메일 칸만 있으면 submitted 다', async ({ stack }) => {
+  const login = await request(stack, at(stack, '/news/'));
+  const phone = await confirm(stack);
+  await enter(phone, CREDENTIALS);
+
+  await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'submitted' });
+  await expect(phone.getByRole('status')).toHaveText('제출');
+  await login.closed;
+});
+
+test('아이디 먼저인 사이트가 틀린 비밀번호에 첫 화면으로 되돌리면 rejected 다', async ({ stack }) => {
+  const login = await request(stack, at(stack, '/b/'));
+  const phone = await confirm(stack);
+  await enter(phone, { 아이디: MARK.username });
+  await enter(phone, { 비밀번호: 'wrong' });
+
+  await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'rejected' });
+  await login.closed;
+});

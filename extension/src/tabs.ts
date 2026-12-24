@@ -120,7 +120,8 @@ async function submit(tabId: number, documentId: string, expected: PageTarget, v
       func: (e: PageTarget, v: FieldValues) => globalThis.__passknock.fill(e, v),
       args: [expected, values],
     });
-    if (!injection?.result || closed) return undefined;
+    if (injection?.result === 'button_disabled') return injection.result;
+    if (injection?.result !== 'clicked' || closed) return undefined;
     settling = settle(documentId, {
       look: () => inspect(tabId, 0),
       busy: async () => pending.size > 0 || (await chrome.tabs.get(tabId).catch(() => undefined))?.status !== 'complete',

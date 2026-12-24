@@ -17,6 +17,7 @@ const VIEW: PageView = {
   fieldKinds: ['username', 'password'],
   formOrigin: 'https://login.example.com',
   hasButton: true,
+  screen: 'login-form',
 };
 
 async function device() {
@@ -36,7 +37,7 @@ async function setup(
     after = [DONE_VIEW],
     url = 'https://login.example.com/',
     localhost = false,
-  }: { after?: (PageView | undefined)[]; url?: string; localhost?: boolean } = {},
+  }: { after?: (PageView | 'button_disabled' | undefined)[]; url?: string; localhost?: boolean } = {},
 ) {
   const sent: ExtensionMessage[] = [];
   const submitted: FieldValues[] = [];
@@ -56,7 +57,7 @@ async function setup(
             submitted.push(values);
             const next = after.shift();
             // 그 뒤의 inspect 는 넘어간 화면을 본다.
-            if (next) views = [next];
+            if (typeof next === 'object') views = [next];
             return Promise.resolve(next);
           },
           close: () => Promise.resolve(void (tab.closed = true)),
@@ -232,6 +233,7 @@ const screen = (documentId: string, fieldKinds: PageView['fieldKinds'], origin =
   fieldKinds,
   formOrigin: origin,
   hasButton: true,
+  screen: fieldKinds.includes('username') ? 'id-form' : '',
 });
 
 const ID = screen('DOC-1', ['username']);
@@ -281,7 +283,7 @@ describe('여러 화면', () => {
 
   const refusals: [string, PageView[], PageView[]][] = [
     ['비밀번호를 다시 묻는다', [VIEW], [{ ...VIEW, documentId: 'DOC-2' }]],
-    ['아이디만 있는 화면으로 되돌린다', [VIEW], [ID]],
+    ['처음의 아이디 화면으로 되돌린다', [ID], [PASSWORD, ID]],
     ['아이디를 다시 묻는다', [ID], [ID]],
     ['다음 화면에서 비밀번호를 다시 묻는다', [PASSWORD], [CODE, PASSWORD]],
   ];
@@ -309,6 +311,20 @@ describe('여러 화면', () => {
     await answer(run);
     expect(signedRequest(run.sent).bundle.origin).toBe('https://id.example.net');
     expect(run.submitted).toHaveLength(1);
+  });
+
+  it('비밀번호를 낸 뒤의 다른 아이디 칸은 더 묻지 않고 submitted 다', async () => {
+    const run = await setup([VIEW], undefined, { after: [{ ...ID, screen: 'newsletter' }] });
+    await answer(run);
+    expect(last(run.sent)).toMatchObject({ status: 'submitted' });
+    expect(requests(run.sent)).toHaveLength(1);
+  });
+
+  it('단추가 켜지지 않아 누르지 못하면 까닭을 붙여 failed 다', async () => {
+    const run = await setup([VIEW], undefined, { after: ['button_disabled'] });
+    await answer(run);
+    expect(last(run.sent)).toMatchObject({ status: 'failed', reason: 'button_disabled' });
+    expect(run.tab.closed).toBe(true);
   });
 
   it('누른 뒤의 화면을 보지 못하면 failed 다', async () => {

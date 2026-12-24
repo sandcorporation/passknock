@@ -45,6 +45,28 @@ document.querySelector('[name=username]').addEventListener('input', () => {
 });
 </script>`;
 
+const BOTH = 'form.querySelector("[name=username]").value && form.querySelector("[name=password]").value';
+
+/** 꺼진 단추를 둔 로그인 화면. `onInput` 은 두 칸이 다 찼을 때 돈다. */
+const disabledForm = (onInput: string, button = '<button disabled>로그인</button>') =>
+  `${form('/enable/login', ID + PASSWORD, button)}
+<script>
+const form = document.querySelector('form');
+const button = form.querySelector('button, [role=button]');
+form.addEventListener('input', () => { if (${BOTH}) { ${onInput} } });
+</script>`;
+
+/** 서버에 물어본 뒤에야 `aria-disabled` 를 푸는 단추 */
+const LATER = `${disabledForm(
+  "fetch('/enable/check').then(() => button.setAttribute('aria-disabled', 'false'));",
+  '<div role="button" aria-disabled="true">로그인</div>',
+)}
+<script>
+button.addEventListener('click', () => { if (button.getAttribute('aria-disabled') === 'false') form.submit(); });
+</script>`;
+
+const NEWSLETTER = form('/news/subscribe', '<input type="email" name="email" placeholder="이메일">', '<button>구독</button>');
+
 export interface Visit {
   host: string;
   path: string;
@@ -123,6 +145,36 @@ export async function handleFlows(state: FlowState, req: IncomingMessage, res: S
       return is('password') ? redirect('/hop/done') : redirect('/hop/next');
     case '/hop/done':
       return html('<h1>로그인됨</h1>');
+
+    case '/enable/':
+      return html(disabledForm('button.disabled = false;'));
+    case '/enable/later':
+      return html(LATER);
+    case '/enable/check':
+      res.writeHead(204).end();
+      return true;
+    // 켜진 단추가 꺼진 단추보다 먼저다.
+    case '/enable/two':
+      return html(form('/enable/login', ID + PASSWORD, '<button disabled>보내기</button><button>로그인</button>'));
+    case '/enable/login':
+      return is('username') && is('password') ? redirect('/enable/done') : redirect('/enable/');
+    case '/enable/done':
+      return html('<h1>로그인됨</h1>');
+    case '/stuck/':
+      return html(disabledForm(''));
+    // 단추가 켜지며 폼이 다른 출처로 보내게 바뀐다.
+    case '/swap/':
+      return html(disabledForm("form.action = '//other.' + location.host + '/enable/login'; button.disabled = false;"));
+    // 단추를 누르기 전에 문서가 넘어간다.
+    case '/leave/':
+      return html(disabledForm("location.href = '/enable/done';"));
+
+    // 로그인한 뒤 같은 주소에 뉴스레터 이메일 칸만 보인다.
+    case '/news/':
+      if (state.sessions.has(jar.get('news') ?? '')) return html(`<h1>로그인됨</h1>${NEWSLETTER}`);
+      return html(form('/news/login', ID + PASSWORD, '<button>로그인</button>'));
+    case '/news/login':
+      return is('username') && is('password') ? redirect('/news/', `news=${session()}`) : redirect('/news/');
 
     case '/nobutton/':
       return html(`<form>${ID}${PASSWORD}</form>`);
