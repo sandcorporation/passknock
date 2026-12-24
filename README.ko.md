@@ -208,7 +208,7 @@ DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다. Tailscale 로그�
 
 ### 자동 갱신
 
-`docker-compose.auto-update.yml` 을 겹치면 `updater` 서비스가 5분마다 이미지를 당기고, 새 것이 있으면 `passknock` 서비스를 바꾼다. 열린 로그인 요청이 있는 동안에는 기다린다. 바뀌는 것은 이미지뿐이고 compose 파일의 변경은 여전히 `git pull` 로 받는다.
+`docker-compose.auto-update.yml` 을 겹치면 `updater` 서비스가 5분마다 이미지를 당기고, 새 것이 있으면 `passknock` 서비스를 바꾼다. 열린 로그인 요청이 있는 동안에는 기다린다. 바뀌는 것은 이미지뿐이고 compose 파일의 변경은 여전히 `git pull` 로 받는다. `PASSKNOCK_IMAGE` 를 커밋 해시 태그나 다이제스트로 고정하면 이미지가 바뀌지 않아 갱신되지 않는다. `PASSKNOCK_IMAGE` 를 비우거나 `latest` 태그로 둔다.
 
 켜려면 `.env` 의 `COMPOSE_FILE` 에 그 파일을 더한다. Tailscale 을 쓰면 이미 있는 줄 끝에 붙인다.
 
