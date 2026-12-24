@@ -1,0 +1,76 @@
+{
+  "note": "시험 전용 키다. 어느 서버에도 등록하지 않는다.",
+  "extension": {
+    "publicKey": "BLswQqSuUpwIKEnlgLdYQG7nweG9q6WtFpN3TwOe_MtiuOl_r-r8t3B7Bi1f95IrYd7SL9bB_Z6FOO7qzDJ4pRw",
+    "privateJwk": {
+      "key_ops": [
+        "sign"
+      ],
+      "ext": true,
+      "kty": "EC",
+      "x": "uzBCpK5SnAgoSeWAt1hAbufB4b2rpa0Wk3dPA578y2I",
+      "y": "uOl_r-r8t3B7Bi1f95IrYd7SL9bB_Z6FOO7qzDJ4pRw",
+      "crv": "P-256",
+      "d": "TRt9xaPoaipN5IYDbJO6ow6n73d8zF2E5VRLtwrJ26Y"
+    }
+  },
+  "phone": {
+    "publicKey": "BEQN12dRYXTjAWSOZglle3pQRaLeydvZkSmroZR_QrtGpdpYD1GevqQiBNAuh0hGsHOZjolWCc3HlpBCGto1oGc",
+    "privateJwk": {
+      "key_ops": [
+        "sign"
+      ],
+      "ext": true,
+      "kty": "EC",
+      "x": "RA3XZ1FhdOMBZI5mCWV7elBFot7J29mRKauhlH9Cu0Y",
+      "y": "pdpYD1GevqQiBNAuh0hGsHOZjolWCc3HlpBCGto1oGc",
+      "crv": "P-256",
+      "d": "lOMbEjSiqVN1QLXekx3NszpklreyKeowVE0-gR5LfTo"
+    }
+  },
+  "ephemeral": {
+    "publicKey": "BO27Uv4e5pAdE0WX2O643T3YNTmCHNcfzv9sYQ-M78gRNybLy0-O-Yz3mAmaU7K4wrZO6_FYKC6FmnERnmkba8E",
+    "privateJwk": {
+      "key_ops": [
+        "deriveBits"
+      ],
+      "ext": true,
+      "kty": "EC",
+      "x": "7btS_h7mkB0TRZfY7rjdPdg1OYIc1x_O_2xhD4zvyBE",
+      "y": "NybLy0-O-Yz3mAmaU7K4wrZO6_FYKC6FmnERnmkba8E",
+      "crv": "P-256",
+      "d": "GVuozsnQUTCIfpjFt_riMrh2zn7IoVLPD7_5E3ypkJ8"
+    }
+  },
+  "bundleBytes": "[\"passknock/v1/request\",\"req-vector-1\",\"https://login.example.com\",\"4F2A9C0E7D1B4A6F8E3C5B7A9D1F0E2C\",[\"username\",\"password\"],\"https://auth.example.com\",1800000000000,\"BO27Uv4e5pAdE0WX2O643T3YNTmCHNcfzv9sYQ-M78gRNybLy0-O-Yz3mAmaU7K4wrZO6_FYKC6FmnERnmkba8E\"]",
+  "signed": {
+    "v": 1,
+    "bundle": {
+      "requestId": "req-vector-1",
+      "origin": "https://login.example.com",
+      "documentId": "4F2A9C0E7D1B4A6F8E3C5B7A9D1F0E2C",
+      "fieldKinds": [
+        "username",
+        "password"
+      ],
+      "formOrigin": "https://auth.example.com",
+      "expiresAt": 1800000000000,
+      "ephemeralKey": "BO27Uv4e5pAdE0WX2O643T3YNTmCHNcfzv9sYQ-M78gRNybLy0-O-Yz3mAmaU7K4wrZO6_FYKC6FmnERnmkba8E"
+    },
+    "signerId": "nGmtxTYSPXebjFWQJSCjsblaLggR9gKEIcgN5FjvnnY",
+    "signature": "gC-NykHv1I6QBaeW5iWJ2bairr9HPTLGgYpPW0WUUw_E7T8MkenGKFfeD3VZ201qO3OhUNrrbOmQaL9XmMeHpQ"
+  },
+  "values": {
+    "username": "vector-user",
+    "password": "vector-password"
+  },
+  "answer": {
+    "v": 1,
+    "requestId": "req-vector-1",
+    "signerId": "GPL6Q11V_twtcmpgOsEPo1OenQxcLsI8q4-ptujVD5E",
+    "ephemeralKey": "BB2g293ULaES9zF7drILpVDY3OiVm8xpqkyh5uyHey-mvpsiDBW6O2F9ZB1c6qSvac74vKQsNVRqh2LvWmuFwfs",
+    "iv": "Xfo6mdHmPJSgHvoU",
+    "ciphertext": "MpzE78NmC5dB0cMwHsmOYZK5KruPT9mw2vxxaMhBiFlJP6sjluac_VckeQxjOXsnRNvGbx47gMN5HhHUSv491vTatCnjSC4",
+    "signature": "tbyNNnCymbivgnhLzS4pWuuX_BITXlaPOev7BtuYkcRh01nacDihT3nZlX4AYtWj3_A7PZj3ldx4rXHkjN3Lyw"
+  }
+}

@@ -1,0 +1,63 @@
+import { createHash, randomBytes } from 'node:crypto';
+import type { IncomingHttpHeaders } from 'node:http';
+import { API_HEADERS, apiSigningBytes, socketAuthBytes, verify } from '@passknock/protocol';
+import type { Clock } from './clock.ts';
+import type { Database, Device, DeviceKind } from './db.ts';
+
+export const hashToken = (token: string): string => createHash('sha256').update(token).digest('hex');
+
+/** 토큰 값은 만들 때 한 번만 돌려주고 DB 에는 해시만 둔다. */
+export function createAgentToken(db: Database, now: number): { id: string; token: string } {
+  const id = randomBytes(12).toString('base64url');
+  const token = `pk_${randomBytes(32).toString('base64url')}`;
+  db.addAgentToken(id, hashToken(token), now);
+  return { id, token };
+}
+
+export function authenticateAgent(db: Database, authorization: string | undefined): string | undefined {
+  const token = /^Bearer (\S+)$/.exec(authorization ?? '')?.[1];
+  return token ? db.agentByTokenHash(hashToken(token)) : undefined;
+}
+
+/** 기기 시계와 벌어져도 되는 폭 */
+export const API_SKEW_MS = 60_000;
+
+export interface DeviceAuth {
+  db: Database;
+  clock: Clock;
+  audience: string;
+}
+
+export async function authenticateApiCall(
+  { db, clock, audience }: DeviceAuth,
+  call: { method: string; path: string; headers: IncomingHttpHeaders; body: string },
+  kind: DeviceKind,
+): Promise<Device | undefined> {
+  const header = (name: string): string => {
+    const value = call.headers[name];
+    return typeof value === 'string' ? value : '';
+  };
+  const time = Number(header(API_HEADERS.time));
+  const nonce = header(API_HEADERS.nonce);
+  const now = clock.now();
+  if (!nonce || nonce.length > 64 || !Number.isInteger(time) || Math.abs(now - time) > API_SKEW_MS) return undefined;
+
+  const device = db.device(header(API_HEADERS.device));
+  if (device?.kind !== kind) return undefined;
+
+  const bytes = await apiSigningBytes({ audience, method: call.method, path: call.path, time, nonce, body: call.body });
+  if (!(await verify(device.publicKey, header(API_HEADERS.signature), bytes))) return undefined;
+
+  // 서명이 맞은 호출만 nonce 를 적는다. 시각 창이 지나면 시각 검사가 대신 막는다.
+  return db.useNonce(`${device.id}:${nonce}`, time + API_SKEW_MS, now) ? device : undefined;
+}
+
+export async function authenticateSocket(
+  { db, audience }: DeviceAuth,
+  auth: { deviceId: string; signature: string; nonce: string },
+): Promise<Device | undefined> {
+  const device = db.device(auth.deviceId);
+  if (device?.kind !== 'extension') return undefined;
+  const ok = await verify(device.publicKey, auth.signature, socketAuthBytes(audience, auth.nonce));
+  return ok ? device : undefined;
+}

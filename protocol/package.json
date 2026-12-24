@@ -1,0 +1,12 @@
+{
+  "name": "@passknock/protocol",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./keystore": "./src/keystore.ts"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  }
+}

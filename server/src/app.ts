@@ -1,0 +1,66 @@
+import { createServer, type Server } from 'node:http';
+import type { DeviceAuth } from './auth.ts';
+import { systemClock, type Clock } from './clock.ts';
+import type { Database } from './db.ts';
+import { EXTENSION_PATH, ExtensionLink } from './extension-link.ts';
+import { send } from './http.ts';
+import { MCP_PATH, mcpHandler } from './mcp.ts';
+import { phoneApi } from './phone-api.ts';
+import { LoginRequests } from './requests.ts';
+import { webFiles } from './static.ts';
+
+export interface AppOptions {
+  db: Database;
+  publicUrl: string;
+  clock?: Clock;
+  log?: (line: string) => void;
+}
+
+export interface App {
+  server: Server;
+  requests: LoginRequests;
+  close(): Promise<void>;
+}
+
+export function createApp({ db, publicUrl, clock = systemClock, log = () => {} }: AppOptions): App {
+  const auth: DeviceAuth = { db, clock, audience: new URL(publicUrl).origin };
+  const link = new ExtensionLink(auth, log);
+  const requests = new LoginRequests(clock, link);
+  link.bind(requests);
+
+  const mcp = mcpHandler(db, requests);
+  const api = phoneApi(auth, requests);
+
+  const server = createServer((req, res) => {
+    const url = new URL(req.url ?? '/', auth.audience);
+    const handle = async () => {
+      if (url.pathname === MCP_PATH) return mcp(req, res);
+      if (url.pathname.startsWith('/api/')) return api(req, res, url);
+      if (url.pathname === '/healthz') return send(res, 200);
+      return webFiles(req, res, url);
+    };
+    handle().catch((error: unknown) => {
+      // 오류 글에는 요청 본문이 섞일 수 있어 종류만 남긴다.
+      log(`request failed ${url.pathname} ${error instanceof Error ? error.name : 'unknown'}`);
+      if (res.headersSent) res.destroy();
+      else send(res, 500);
+    });
+  });
+
+  server.on('upgrade', (req, socket, head) => {
+    if (req.url === EXTENSION_PATH) link.upgrade(req, socket, head);
+    else socket.destroy();
+  });
+
+  return {
+    server,
+    requests,
+    close: () =>
+      new Promise((resolve) => {
+        requests.close();
+        link.close();
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
+}
