@@ -2,6 +2,7 @@
 import type { Page } from '@playwright/test';
 import { apiSigningBytes, API_HEADERS, deviceIdOf, PendingRequests, toBase64Url } from '@passknock/protocol';
 import { KEYSTORE } from '@passknock/protocol/keystore';
+import { QUIET_MS } from '../extension/src/settle.ts';
 import { deviceKeyOf } from './devices.ts';
 import { expect, type LoginState, type Stack } from './fixtures.ts';
 
@@ -48,6 +49,21 @@ export async function ended(stack: Stack, id: string): Promise<LoginState> {
   do state = await stack.mcp('wait_login', { id });
   while (state.status === 'pending' || state.status === 'needs_code');
   return state;
+}
+
+/**
+ * 아무것도 바뀌지 않는 화면은 조용한 시간이 지나야 거절로 본다. 확장의 그 타이머를 당기고, 돌려준 함수로 되돌린다.
+ * 사이트가 문서를 옮기지 않고 모든 값을 거절하는 시험에서만 쓴다.
+ */
+export async function shortenQuiet(stack: Stack): Promise<() => Promise<void>> {
+  await stack.extension.evaluate((quiet) => {
+    const real = globalThis.setTimeout;
+    Object.assign(globalThis, {
+      pkRestoreTimers: () => (globalThis.setTimeout = real),
+      setTimeout: (run: () => void, ms?: number) => real(run, ms === quiet ? quiet / 5 : ms),
+    });
+  }, QUIET_MS);
+  return () => stack.extension.evaluate(() => (globalThis as unknown as { pkRestoreTimers(): void }).pkRestoreTimers());
 }
 
 /** 이 주소의 호스트가 받은 POST 의 경로 */

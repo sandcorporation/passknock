@@ -23,11 +23,15 @@ interface Vectors {
   signed: unknown;
   values: unknown;
   answer: unknown;
+  /** 위 묶음에 `retriesLeft` 를 더한 것 */
+  retry: { bundleBytes: string; signed: unknown; answer: unknown };
 }
 
 const vectors = JSON.parse(readFileSync(new URL('./vectors.json', import.meta.url), 'utf8')) as Vectors;
 const signed = SignedRequest.parse(vectors.signed);
 const answer = SealedAnswer.parse(vectors.answer);
+const retry = SignedRequest.parse(vectors.retry.signed);
+const retryAnswer = SealedAnswer.parse(vectors.retry.answer);
 const before = signed.bundle.expiresAt - 1;
 
 const ephemeralPrivateKey = () =>
@@ -43,7 +47,7 @@ const open = async (bundle: RequestBundle, sealed = answer, now = before) =>
     now,
   });
 
-/** 묶음의 일곱 항목을 하나씩 바꾼 것 */
+/** 묶음의 항목을 하나씩 바꾼 것. `retriesLeft` 는 없는 묶음에 더한다. */
 const tampered: Record<keyof RequestBundle, RequestBundle> = {
   requestId: { ...signed.bundle, requestId: 'req-vector-2' },
   origin: { ...signed.bundle, origin: 'https://evil.example.com' },
@@ -52,13 +56,14 @@ const tampered: Record<keyof RequestBundle, RequestBundle> = {
   formOrigin: { ...signed.bundle, formOrigin: 'https://evil.example.com' },
   expiresAt: { ...signed.bundle, expiresAt: signed.bundle.expiresAt + 1 },
   ephemeralKey: { ...signed.bundle, ephemeralKey: vectors.phone.publicKey },
+  retriesLeft: { ...signed.bundle, retriesLeft: 2 },
 };
 
 describe('고정 벡터', () => {
-  it('서명 묶음의 직렬화가 고정돼 있고 항목이 일곱이다', () => {
+  it('서명 묶음의 직렬화가 고정돼 있고 항목이 여덟이다', () => {
     expect(fromUtf8(bundleBytes(signed.bundle))).toBe(vectors.bundleBytes);
     expect(Object.keys(tampered).sort()).toEqual(Object.keys(RequestBundle.shape).sort());
-    expect(Object.keys(tampered)).toHaveLength(7);
+    expect(Object.keys(tampered)).toHaveLength(8);
   });
 
   it('고정 서명을 검증하고 고정 암호문을 푼다', async () => {
@@ -101,6 +106,30 @@ describe('고정 벡터', () => {
       );
     await expect(decrypt(bundleBytes(signed.bundle))).resolves.toBeInstanceOf(ArrayBuffer);
     await expect(decrypt(bundleBytes(bundle))).rejects.toThrow();
+  });
+});
+
+describe('`retriesLeft` 가 있는 고정 벡터', () => {
+  it('이름표가 다른 직렬화가 고정돼 있다', () => {
+    expect(fromUtf8(bundleBytes(retry.bundle))).toBe(vectors.retry.bundleBytes);
+    expect(vectors.retry.bundleBytes).toContain('passknock/v1/request-retry');
+  });
+
+  it('고정 서명을 검증하고 고정 암호문을 푼다', async () => {
+    await expect(verifyRequest(retry, vectors.extension.publicKey, before)).resolves.toEqual(retry.bundle);
+    await expect(open(retry.bundle, retryAnswer)).resolves.toEqual(vectors.values);
+  });
+
+  const changed: [string, RequestBundle][] = [
+    ['뺀', { ...retry.bundle, retriesLeft: undefined }],
+    ['고친', { ...retry.bundle, retriesLeft: 1 }],
+  ];
+
+  it.each(changed)('`retriesLeft` 를 %s 묶음은 휴대폰도 확장도 받지 않는다', async (_, bundle) => {
+    await expect(verifyRequest({ ...retry, bundle }, vectors.extension.publicKey, before)).rejects.toMatchObject({
+      code: 'bad_signature',
+    });
+    await expect(open(bundle, retryAnswer)).rejects.toThrow();
   });
 });
 

@@ -19,7 +19,7 @@ import {
   type AiTab,
   type Row,
 } from './leaks.ts';
-import { confirm, ended, enter, postsTo, request, watchInputs } from './steps.ts';
+import { confirm, ended, enter, postsTo, request, shortenQuiet, watchInputs } from './steps.ts';
 import type { Account } from './site/flows.ts';
 
 const record = (row: Row) =>
@@ -158,14 +158,18 @@ for (const { name, path, steps } of PAGES) {
   });
 }
 
-test('틀린 비밀번호: rejected 이고 친 값은 어디에도 없다', async ({ stack }) => {
+test('틀린 비밀번호: 세 번 틀리면 rejected 이고 친 값은 어디에도 없다', async ({ stack }) => {
   const { mark, url, aiTab } = await ambush(stack, '/c/', (typed) => ({ ...typed, password: 'other' }));
   const login = await request(stack, url);
 
-  await enter(await confirm(stack), { username: mark.username, password: mark.password });
+  const phone = await confirm(stack);
+  const restore = await shortenQuiet(stack);
+
+  for (let i = 0; i < 3; i++) await enter(phone, { username: mark.username, password: mark.password });
 
   await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'rejected' });
   await login.closed;
+  await restore();
   await expectClean(stack, aiTab, mark);
   await aiTab.page.close();
 });

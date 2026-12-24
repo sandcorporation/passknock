@@ -72,5 +72,35 @@
     "iv": "Xfo6mdHmPJSgHvoU",
     "ciphertext": "MpzE78NmC5dB0cMwHsmOYZK5KruPT9mw2vxxaMhBiFlJP6sjluac_VckeQxjOXsnRNvGbx47gMN5HhHUSv491vTatCnjSC4",
     "signature": "tbyNNnCymbivgnhLzS4pWuuX_BITXlaPOev7BtuYkcRh01nacDihT3nZlX4AYtWj3_A7PZj3ldx4rXHkjN3Lyw"
+  },
+  "retry": {
+    "bundleBytes": "[\"passknock/v1/request-retry\",\"req-vector-1\",\"https://login.example.com\",\"4F2A9C0E7D1B4A6F8E3C5B7A9D1F0E2C\",[\"username\",\"password\"],\"https://auth.example.com\",1800000000000,\"BO27Uv4e5pAdE0WX2O643T3YNTmCHNcfzv9sYQ-M78gRNybLy0-O-Yz3mAmaU7K4wrZO6_FYKC6FmnERnmkba8E\",2]",
+    "signed": {
+      "v": 1,
+      "bundle": {
+        "requestId": "req-vector-1",
+        "origin": "https://login.example.com",
+        "documentId": "4F2A9C0E7D1B4A6F8E3C5B7A9D1F0E2C",
+        "fieldKinds": [
+          "username",
+          "password"
+        ],
+        "formOrigin": "https://auth.example.com",
+        "expiresAt": 1800000000000,
+        "ephemeralKey": "BO27Uv4e5pAdE0WX2O643T3YNTmCHNcfzv9sYQ-M78gRNybLy0-O-Yz3mAmaU7K4wrZO6_FYKC6FmnERnmkba8E",
+        "retriesLeft": 2
+      },
+      "signerId": "nGmtxTYSPXebjFWQJSCjsblaLggR9gKEIcgN5FjvnnY",
+      "signature": "IUq4go898LSbBkifw1dDa7dX4GO2X0dyY1g_6iGO5OXSujHk-wTJT-bXwQPC-nwS0tbKsVvR_ayjX2DE30AVLA"
+    },
+    "answer": {
+      "v": 1,
+      "requestId": "req-vector-1",
+      "signerId": "GPL6Q11V_twtcmpgOsEPo1OenQxcLsI8q4-ptujVD5E",
+      "ephemeralKey": "BPeFQuMHzaaS99N0YXMHPJD9rYs8wFHFkSQx6h0q5fc4TkuljFuYAhOVabxdn3Yy6W9rwlSiPpDkmkgtbX-oa_g",
+      "iv": "7aPALeS8mXM4kLEA",
+      "ciphertext": "ZCYp4LURqzjBzR6DKNavTTd14ZpsB-A_NN3gzcjeTD-u8lBJgH9P_AmiJrB00WiVqZazDVlvZkvWx5GXktQ9E3tBq0auRmg",
+      "signature": "bYMMZ_1QhZfkrRGbwBzigb_F3RkXLHWOE78dRqYeRaBzz8RLuc_LRxuTT2vLfJDAilUXxldX615QqVoN1EP5Jg"
+    }
   }
 }

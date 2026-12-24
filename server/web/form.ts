@@ -9,7 +9,7 @@ const FIELDS: Record<FieldKind, { label: string; type: string; autocomplete: str
 
 export const STATUS: Record<LoginStatus, string> = {
   pending: '대기',
-  needs_code: '인증번호 대기',
+  needs_code: '이어서 입력',
   submitted: '제출',
   rejected: '사이트가 거절',
   denied: '거절',
@@ -71,6 +71,11 @@ export function askValues(root: HTMLElement, bundle: RequestBundle): Promise<Inp
   const form = element('form');
   form.autocomplete = 'off';
   form.append(...address(bundle));
+  if (bundle.retriesLeft !== undefined) {
+    const refused = element('p', `${STATUS.rejected} · 남은 횟수 ${bundle.retriesLeft}`);
+    refused.setAttribute('role', 'alert');
+    form.append(refused);
+  }
   const inputs = bundle.fieldKinds.map((kind) => {
     const { label, type, autocomplete } = FIELDS[kind];
     const input = element('input');

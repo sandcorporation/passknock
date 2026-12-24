@@ -4,7 +4,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { expect, test, type LoginState, type Stack } from './fixtures.ts';
 import { MARK } from './site/server.ts';
-import { field } from './steps.ts';
+import { field, shortenQuiet } from './steps.ts';
 
 /** 이 시험만 쓰는 호스트의 주소 */
 const at = (stack: Stack, path: string) => new URL(path, stack.address().url).href;
@@ -78,19 +78,55 @@ test('SPA 는 같은 문서에서 한 칸 인증번호까지 이어 넣는다', 
   await login.closed;
 });
 
-for (const [name, path] of [
-  ['문서를 다시 여는 사이트', '/a/'],
-  ['아무것도 바뀌지 않는 SPA', '/c/'],
-] as const) {
-  test(`틀린 비밀번호는 rejected 다: ${name}`, async ({ stack }) => {
+const WRONG = { 아이디: MARK.username, 비밀번호: 'wrong' };
+
+/** 거절당해 다시 묻는 화면이 올 때까지. 첫 화면으로 되돌리는 사이트는 아이디부터 다시 묻는다. */
+async function refused(phone: Page, left: number): Promise<void> {
+  await field(phone, '아이디');
+  await expect(phone.getByRole('alert')).toHaveText(`사이트가 거절 · 남은 횟수 ${left}`);
+}
+
+/** 사이트의 모양마다 한 번의 시도로 휴대폰에서 넣는 것. `rest` 는 맞은 뒤에 더 묻는 것이다. */
+type Screens = Record<string, string>[];
+const SHAPES: { name: string; path: string; wrong: Screens; right: Screens; rest: Screens; stays?: boolean }[] = [
+  { name: '한 화면', path: '/a/', wrong: [WRONG], right: [CREDENTIALS], rest: [] },
+  {
+    name: '아이디 먼저와 인증번호',
+    path: '/b/',
+    wrong: [{ 아이디: MARK.username }, { 비밀번호: 'wrong' }],
+    right: [{ 아이디: MARK.username }, { 비밀번호: MARK.password }],
+    rest: [{ 인증번호: MARK.code }],
+  },
+  { name: 'SPA', path: '/c/', wrong: [WRONG], right: [CREDENTIALS], rest: [{ 인증번호: MARK.code }], stays: true },
+];
+
+for (const { name, path, wrong, right, rest, stays } of SHAPES) {
+  test(`틀린 뒤 다시 넣으면 같은 요청이 submitted 다: ${name}`, async ({ stack }) => {
     const login = await request(stack, at(stack, path));
     const phone = await confirm(stack);
+    for (const values of wrong) await enter(phone, values);
 
-    await enter(phone, { 아이디: MARK.username, 비밀번호: 'wrong' });
+    await refused(phone, 2);
+    for (const values of [...right, ...rest]) await enter(phone, values);
+
+    await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'submitted' });
+    await login.closed;
+  });
+
+  test(`세 번 틀리면 rejected 이고 탭을 닫는다: ${name}`, async ({ stack }) => {
+    const login = await request(stack, at(stack, path));
+    const phone = await confirm(stack);
+    const restore = stays ? await shortenQuiet(stack) : undefined;
+    for (const values of wrong) await enter(phone, values);
+    for (const left of [2, 1]) {
+      await refused(phone, left);
+      for (const values of wrong) await enter(phone, values);
+    }
 
     await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'rejected' });
     await expect(phone.getByRole('status')).toHaveText('사이트가 거절');
     await login.closed;
+    await restore?.();
   });
 }
 
@@ -321,15 +357,5 @@ test('로그인한 뒤의 화면에 이메일 칸만 있으면 submitted 다', a
 
   await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'submitted' });
   await expect(phone.getByRole('status')).toHaveText('제출');
-  await login.closed;
-});
-
-test('아이디 먼저인 사이트가 틀린 비밀번호에 첫 화면으로 되돌리면 rejected 다', async ({ stack }) => {
-  const login = await request(stack, at(stack, '/b/'));
-  const phone = await confirm(stack);
-  await enter(phone, { 아이디: MARK.username });
-  await enter(phone, { 비밀번호: 'wrong' });
-
-  await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'rejected' });
   await login.closed;
 });
