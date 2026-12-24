@@ -51,8 +51,8 @@ export function createRemember(vault: Vault) {
   let sentPassword = false;
   let checked = true;
   let over = false;
-  /** 쓰고 있는 저장. 지우는 쪽이 기다린다. */
-  let saving = Promise.resolve();
+  /** 쓰고 있는 저장. 저장하려던 것을 쓰지 못했으면 참이다. 지우는 쪽이 기다린다. */
+  let missed = Promise.resolve(false);
   let screen: { site: Site; kinds: FieldKind[]; passkey?: { id: Bytes }; row?: SavedRow } | undefined;
 
   const usernameAt = (site: Site): string | undefined =>
@@ -128,36 +128,42 @@ export function createRemember(vault: Vault) {
     password = keep ? { value: values.password, site } : undefined;
   }
 
-  async function save(held: CryptoKey, site: Site, account: Account): Promise<void> {
+  /** 쓰지 못하면 참. 저장하지 못해도 로그인은 됐다. */
+  async function save(held: CryptoKey, site: Site, account: Account): Promise<boolean> {
     try {
       await store.put(await sealAccount(held, site, account));
+      return false;
     } catch {
-      // 저장하지 못해도 로그인은 됐다.
+      return true;
     }
   }
 
   /**
    * 요청이 끝났거나 화면을 알 수 없게 됐다. `submitted` 면 저장하고, 어느 쪽이든 모두 버린다.
+   * 저장을 켜고 낸 비밀번호가 `submitted` 인데 쓰이지 않았으면 참이다. 사용자가 지웠거나 등록이 풀려 버린 것은 치지 않는다.
    * 다시 불러도 앞서 시작한 저장이 끝난 뒤에 풀린다.
    */
-  function end(status?: LoginStatus): Promise<void> {
-    if (over) return saving;
+  function end(status?: LoginStatus): Promise<boolean> {
+    if (over) return missed;
     over = true;
     const held = key;
     const last = password;
     const name = last && usernameAt(last.site);
     key = approved = unlocked = username = password = screen = undefined;
-    if (status === 'submitted' && held && last && name !== undefined) {
-      saving = save(held, last.site, { username: name, password: last.value });
+    if (status === 'submitted' && last) {
+      missed =
+        held && name !== undefined
+          ? save(held, last.site, { username: name, password: last.value })
+          : Promise.resolve(true);
     }
-    return saving;
+    return missed;
   }
 
   /**
    * 사용자가 저장값을 지운다. 요청은 이어지고, `origin`(없으면 모두)의 값을 버려 지운 것이 되살아나지 않게 한다.
    * 쓰고 있던 저장이 끝난 뒤에 풀린다.
    */
-  function forget(origin?: string): Promise<void> {
+  function forget(origin?: string): Promise<unknown> {
     const gone = (site?: Site) => site !== undefined && (origin === undefined || site.origin === origin);
     if (gone(password?.site)) password = undefined;
     if (gone(unlocked)) approved = unlocked = undefined;
@@ -166,7 +172,7 @@ export function createRemember(vault: Vault) {
       key = undefined;
       delete screen?.passkey;
     }
-    return saving;
+    return missed;
   }
 
   return { offer, approve, hold: async () => void (await hold()), sent, end, forget };

@@ -81,7 +81,7 @@ function phone() {
     await memory.offer(bundle);
     await memory.hold();
     memory.sent(bundle, values, true);
-    await memory.end('submitted');
+    return memory.end('submitted');
   }
 
   /** 새 요청에서 저장값을 푼다. */
@@ -162,7 +162,7 @@ describe('저장하지 않는 때', () => {
       await memory.offer(screen());
       await memory.hold();
       memory.sent(screen(), CREDENTIALS, true);
-      await memory.end(status);
+      await expect(memory.end(status)).resolves.toBe(false);
 
       expect(my.rows.size).toBe(0);
     },
@@ -173,7 +173,7 @@ describe('저장하지 않는 때', () => {
     const memory = my.request();
     await memory.offer(screen());
     memory.sent(screen(), CREDENTIALS, false);
-    await memory.end('submitted');
+    await expect(memory.end('submitted')).resolves.toBe(false);
 
     expect(my.rows.size).toBe(0);
     expect(my.prompts).toEqual([]);
@@ -197,7 +197,7 @@ describe('저장하지 않는 때', () => {
   it('지문을 취소하면 저장만 하지 않고, PRF 불가로 적지 않는다', async () => {
     const my = phone();
     my.options.cancel = true;
-    await my.login();
+    await expect(my.login()).resolves.toBe(true);
 
     expect(my.rows.size).toBe(0);
     expect(my.state.passkey).toBeUndefined();
@@ -206,7 +206,7 @@ describe('저장하지 않는 때', () => {
   it('PRF 가 없으면 적어 두고 그 뒤로 저장 칸을 보이지 않는다', async () => {
     const my = phone();
     my.options.prf = false;
-    await my.login();
+    await expect(my.login()).resolves.toBe(true);
 
     expect(my.state.passkey).toEqual({ unsupported: true });
     expect(my.rows.size).toBe(0);
@@ -220,11 +220,15 @@ describe('저장하지 않는 때', () => {
     await expect(my.request().offer(screen())).resolves.toEqual({ saved: false, hide: false });
   });
 
-  it('저장에 실패해도 끝은 그대로다', async () => {
+  it('쓰기에 실패하면 저장되지 않았다고 알린다', async () => {
     const my = phone();
     my.store.put = () => Promise.reject(new Error('quota'));
 
-    await expect(my.login()).resolves.toBeUndefined();
+    await expect(my.login()).resolves.toBe(true);
+  });
+
+  it('저장하면 알릴 것이 없다', async () => {
+    await expect(phone().login()).resolves.toBe(false);
   });
 
   it('지문 창이 떠 있는 사이 끝나면 늦게 온 결과를 쓰지 않는다', async () => {
@@ -370,7 +374,7 @@ describe('등록이 풀려 지우기', () => {
     memory.sent(screen('https://other.example.com'), CREDENTIALS, true);
 
     await wipeSaved(my.store, memory);
-    await memory.end('submitted');
+    await expect(memory.end('submitted')).resolves.toBe(false);
 
     expect([...my.rows]).toEqual([]);
     expect(my.state.passkey).toBeUndefined();
@@ -487,7 +491,7 @@ describe('설정에서 지우기', () => {
     memory.sent(screen(), CREDENTIALS, true);
 
     await removeSaved(my.store, memory, origin);
-    await memory.end('submitted');
+    await expect(memory.end('submitted')).resolves.toBe(false);
 
     expect([...my.rows]).toEqual([]);
   });

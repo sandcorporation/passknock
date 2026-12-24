@@ -173,8 +173,8 @@ async function follow(
     watching.abort();
     if (!update) return true;
     if (!update.next) {
-      await memory.end(update.status);
-      notice.textContent = STATUS[update.status];
+      const missed = await memory.end(update.status);
+      notice.textContent = missed ? `${STATUS[update.status]} · 이 휴대폰에는 저장되지 않음` : STATUS[update.status];
       return true;
     }
     screen = update.next;
