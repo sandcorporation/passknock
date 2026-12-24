@@ -38,7 +38,9 @@ export function createApp({ db, publicUrl, oidc, clock = systemClock, log = () =
   const login = oidc && webLogin(auth, oidc, log, closing.signal);
 
   const server = createServer((req, res) => {
-    const url = new URL(req.url ?? '/', auth.audience);
+    // `//[` 처럼 주소로 읽히지 않는 경로는 여기서 던지면 프로세스가 끝난다.
+    const url = URL.parse(req.url ?? '/', auth.audience);
+    if (!url) return send(res, 400);
     const handle = async () => {
       if (url.pathname === MCP_PATH) return mcp(req, res);
       if (url.pathname.startsWith('/api/')) return api(req, res, url);

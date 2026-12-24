@@ -1,5 +1,6 @@
 // 서버의 바깥 경계: 에이전트 토큰, 휴대폰의 서명, 확장 소켓, 답은 한 번.
 import { once } from 'node:events';
+import { request, type IncomingMessage, type RequestOptions } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import {
   API_HEADERS,
@@ -149,6 +150,54 @@ describe('에이전트 토큰', () => {
   it('토큰 없는 MCP 호출은 401 이다', async () => {
     const response = await fetch(`http://${base}/mcp`, { method: 'POST', body: '{}' });
     expect(response.status).toBe(401);
+  });
+});
+
+describe('깨진 호출', () => {
+  /** 경로를 고치지 않고 보낸다. 답이 오면 상태, 답 없이 끊기면 'closed'. */
+  function raw(options: RequestOptions, body = ''): Promise<number | 'closed'> {
+    const [host, port] = base.split(':') as [string, string];
+    return new Promise((resolve) => {
+      const req = request({ host, port, ...options });
+      req.on('response', (res) => resolve(res.resume().statusCode ?? 0));
+      req.on('upgrade', () => resolve(101));
+      req.on('error', () => resolve('closed'));
+      req.end(body);
+    });
+  }
+
+  const alive = async () => expect((await fetch(`http://${base}/healthz`)).status).toBe(200);
+
+  it('주소로 읽을 수 없는 경로는 400 이고 서버는 산다', async () => {
+    for (const path of ['//[', 'http://[']) expect(await raw({ path })).toBe(400);
+    await alive();
+  });
+
+  it('웹소켓으로 올리는 길에서도 깨진 호출은 끊기만 한다', async () => {
+    const upgrade = { connection: 'Upgrade', upgrade: 'websocket' };
+    expect(await raw({ path: '//[', headers: upgrade })).toBe('closed');
+    expect(await raw({ path: '/extension', headers: { ...upgrade, 'sec-websocket-key': 'bad' } })).toBe(400);
+    await alive();
+  });
+
+  it('본문이 깨지거나 중간에 끊겨도 서버는 산다', async () => {
+    const { token } = createAgentToken(db, time.clock.now());
+    const authorization = `Bearer ${token}`;
+    const json = { authorization, 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+    expect(await raw({ method: 'POST', path: '/mcp', headers: json }, '{"jsonrpc":')).toBe(400);
+    for (const path of ['/mcp', '/api/requests/x/answer']) {
+      const [host, port] = base.split(':') as [string, string];
+      const req = request({ host, port, path, method: 'POST', headers: { ...json, 'content-length': '100' } });
+      const gone = once(req, 'error');
+      const arrived = once(app.server, 'request') as Promise<[IncomingMessage]>;
+      req.write('{');
+      const [received] = await arrived;
+      // 끊긴 요청은 'error' 를 내므로 once 로 기다리지 않는다.
+      const closed = new Promise((resolve) => received.on('close', resolve));
+      req.destroy(new Error('abort'));
+      await Promise.all([gone, closed]);
+    }
+    await alive();
   });
 });
 
