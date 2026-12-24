@@ -101,7 +101,7 @@ async function holdReconnect(extension: Worker): Promise<() => Promise<void>> {
 }
 
 /** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 짝짓기는 화면으로 한다. */
-async function withRig(use: (rig: Rig) => Promise<void>): Promise<void> {
+async function withRig(use: (rig: Rig) => Promise<void>, ignoreDefaultArgs: string[] = []): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
   const databasePath = join(directory, 'passknock.db');
   const site = await startSite();
@@ -114,6 +114,7 @@ async function withRig(use: (rig: Rig) => Promise<void>): Promise<void> {
   });
   const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
     channel: 'chromium',
+    ignoreDefaultArgs,
     args: [`--disable-extensions-except=${EXTENSION}`, `--load-extension=${EXTENSION}`],
   });
   const phoneBrowser = await chromium.launch();
@@ -197,7 +198,7 @@ async function withStack(rig: Rig, use: (stack: Stack) => Promise<void>): Promis
   for (const id of made) await rig.mcp('cancel_login', { id });
 }
 
-export const test = base.extend<{ stack: Stack; freshStack: Stack }, { rig: Rig }>({
+export const test = base.extend<{ stack: Stack; freshStack: Stack; cachingStack: Stack }, { rig: Rig }>({
   rig: [
     // Playwright 는 첫 인자가 객체 분해 꼴이어야 한다.
     // eslint-disable-next-line no-empty-pattern
@@ -211,6 +212,16 @@ export const test = base.extend<{ stack: Stack; freshStack: Stack }, { rig: Rig 
   freshStack: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => withRig((rig) => withStack(rig, use)),
+    { timeout: 10_000 },
+  ],
+
+  /**
+   * 뒤로 가기 캐시를 켠 브라우저. Playwright 는 끄지만 사용자의 크롬은 켜 두어,
+   * 넘어간 문서에 넣은 호출이 답 없이 매달린다.
+   */
+  cachingStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), ['--disable-back-forward-cache']),
     { timeout: 10_000 },
   ],
 });

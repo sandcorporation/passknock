@@ -1,7 +1,7 @@
 // 누른 뒤 다음 화면을 고르는 때. 통신과 시각은 가짜로 넣는다.
 import { describe, expect, it } from 'vitest';
 import type { PageView } from '../src/browser.ts';
-import { FRESH_MS, QUIET_MS, settle, SETTLE_TIMEOUT_MS } from '../src/settle.ts';
+import { arrive, FRESH_MS, QUIET_MS, REPLY_MS, settle, SETTLE_TIMEOUT_MS } from '../src/settle.ts';
 
 const view = (documentId: string, fieldKinds: PageView['fieldKinds']): PageView => ({
   documentId,
@@ -121,5 +121,65 @@ describe('다음 화면', () => {
     run.settling.activity('closed');
     await expect(run.result()).resolves.toBeUndefined();
     expect(run.waits()).toEqual([]);
+  });
+});
+
+describe('첫 화면', () => {
+  /** 살필 때마다 `views` 의 다음 것을 준다. 살핌 하나에 `takes` 만큼 걸린다. `hang` 은 답이 없는 살핌이다. */
+  function site(views: (PageView | 'hang' | undefined)[], takes: number, loads = true) {
+    const page = { now: 0, waits: [] as number[], listening: [] as number[] };
+    return {
+      page,
+      deps: {
+        look: (waitMs: number) => {
+          page.waits.push(waitMs);
+          page.now += Math.min(takes, waitMs);
+          const seen = views.shift();
+          return seen === 'hang' ? new Promise<never>(() => {}) : Promise.resolve(seen);
+        },
+        loaded: (waitMs: number) => {
+          let finish: (hit: boolean) => void = () => {};
+          const result = new Promise<boolean>((resolve) => (finish = resolve));
+          page.listening.push(waitMs);
+          // 로드는 살핌의 답보다 뒤에 온다.
+          setImmediate(() => finish(loads));
+          return { result, finish };
+        },
+        now: () => page.now,
+      },
+    };
+  }
+
+  it('보는 사이 문서가 넘어가면 새 문서를 남은 시간 안에서 본다', async () => {
+    const { page, deps } = site([undefined, view('DOC-2', ['password'])], 2_000);
+    await expect(arrive(5_000, deps)).resolves.toEqual(view('DOC-2', ['password']));
+    expect(page.waits).toEqual([5_000, 3_000]);
+  });
+
+  it('넘어간 문서의 살핌이 답이 없으면 버리고 새 문서를 본다', async () => {
+    const { page, deps } = site(['hang', view('DOC-2', ['password'])], 2_000);
+    await expect(arrive(5_000, deps)).resolves.toEqual(view('DOC-2', ['password']));
+    expect(page.waits).toEqual([5_000, 3_000]);
+  });
+
+  it('문서를 계속 옮겨도 전체 한도를 넘지 않는다', async () => {
+    const { page, deps } = site([], 2_000);
+    await expect(arrive(5_000, deps)).resolves.toBeUndefined();
+    expect(page.waits).toEqual([5_000, 3_000, 1_000, 0]);
+    expect(page.now).toBe(5_000);
+    expect(page.listening).toEqual(page.waits.map((ms) => ms + REPLY_MS));
+  });
+
+  it('새 문서가 읽히지 않거나 탭이 닫히면 답이 없는 살핌도 끝난다', async () => {
+    const { page, deps } = site(['hang'], 0, false);
+    await expect(arrive(5_000, deps)).resolves.toBeUndefined();
+    expect(page.waits).toEqual([5_000]);
+  });
+
+  it('기다리지 않는 재확인은 한 번만 본다', async () => {
+    const { page, deps } = site([undefined, view('DOC-2', [])], 0);
+    await expect(arrive(0, deps)).resolves.toBeUndefined();
+    expect(page.waits).toEqual([0]);
+    expect(page.listening).toEqual([]);
   });
 });

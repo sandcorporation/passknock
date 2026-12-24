@@ -52,7 +52,7 @@ export interface Site {
 }
 
 export async function startSite(): Promise<Site> {
-  const state: FlowState = { sessions: new Set(), accounts: new Map(), posts: [] };
+  const state: FlowState = { sessions: new Set(), accounts: new Map(), posts: [], gates: new Map() };
   const server = createServer((req, res) => {
     handle(state, req, res).catch(() => res.destroy());
   });

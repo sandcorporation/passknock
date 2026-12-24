@@ -81,6 +81,23 @@ export interface FlowState {
   accounts: Map<string, Account>;
   /** 받은 POST. 값은 담지 않는다. */
   posts: Visit[];
+  /** 호스트 → 붙들어 둔 `/late/check` 를 놓는 문 */
+  gates: Map<string, Gate>;
+}
+
+interface Gate {
+  opened: Promise<void>;
+  open(): void;
+}
+
+function gateOf({ gates }: FlowState, host: string): Gate {
+  let gate = gates.get(host);
+  if (!gate) {
+    let open = () => {};
+    const opened = new Promise<void>((resolve) => (open = resolve));
+    gates.set(host, (gate = { opened, open }));
+  }
+  return gate;
 }
 
 export function accountFor(state: FlowState, req: IncomingMessage): Account {
@@ -197,6 +214,24 @@ export async function handleFlows(state: FlowState, req: IncomingMessage, res: S
       return html('<button type="button">패스키로 로그인</button>');
     case '/trap/':
       return html(TRAP);
+    // 칸 없는 화면이 load 뒤 서버의 답을 받고 스크립트로 옮긴다. 답은 `/late/go` 가 올 때까지 붙든다.
+    // `kept` 면 옮긴 뒤 옛 문서가 뒤로 가기 캐시에 남을 수 있다(`no-store` 면 버려진다).
+    case '/late/': {
+      const to = JSON.stringify(url.searchParams.get('to') ?? '/a/');
+      const body = `<p>이동 중</p>
+<script>addEventListener('load', () => fetch('/late/check').then(() => { location.href = ${to}; }));</script>`;
+      if (!url.searchParams.has('kept')) return html(body);
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(page(body));
+      return true;
+    }
+    case '/late/check':
+      await gateOf(state, url.host).opened;
+      res.writeHead(204).end();
+      return true;
+    case '/late/go':
+      gateOf(state, url.host).open();
+      res.writeHead(204).end();
+      return true;
     // 이동이 끝난 문서가 IP 주소다.
     case '/toip/':
       return redirect(`http://127.0.0.1:${url.port}/a/`);

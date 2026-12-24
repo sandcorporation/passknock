@@ -1,4 +1,4 @@
-// 누른 뒤 다음 화면이 자리 잡을 때까지. 크롬의 통신·탭 알림은 tabs.ts 가 넣는다.
+// 첫 화면과 누른 뒤 다음 화면이 자리 잡을 때까지. 크롬의 통신·탭 알림은 tabs.ts 가 넣는다.
 import type { PageView } from './browser.ts';
 
 /** 통신·탭의 움직임이 이만큼 없으면 자리 잡은 것으로 본다. */
@@ -68,4 +68,35 @@ export function settle(submitted: string, deps: SettleDeps): Settling {
       if (kind === 'loaded') void check((seen) => seen.documentId !== submitted && seen.fieldKinds.length > 0, false);
     },
   };
+}
+
+/** 넣은 호출의 답이 오가는 틈. 기다리는 시간이 지나고도 이만큼 답이 없으면 잃은 것이다. */
+export const REPLY_MS = 1_000;
+
+export interface ArriveDeps {
+  /** 지금 문서를 본다. 칸이 나타날 때까지 `waitMs` 만큼 기다린다. 그사이 문서가 넘어가면 undefined 거나 답이 없다. */
+  look(waitMs: number): Promise<PageView | undefined>;
+  /** 지금부터 문서 로드가 끝나면 참. `waitMs` 가 지나거나 탭이 닫히면 거짓. `finish` 는 그만 듣는다. */
+  loaded(waitMs: number): { result: Promise<boolean>; finish(hit: boolean): void };
+  now(): number;
+}
+
+/**
+ * 첫 화면. 보는 사이 문서가 넘어가면 새 문서가 다 읽힌 뒤 남은 시간 안에서 다시 본다.
+ * 넘어간 문서가 뒤로 가기 캐시에 남으면 그 살핌은 답이 없어, 로드가 끝나면 버린다.
+ */
+export async function arrive(waitMs: number, deps: ArriveDeps): Promise<PageView | undefined> {
+  // 기다리지 않는 재확인은 한 번만 본다. 그사이의 로드(iframe 등)에 버리지 않는다.
+  if (waitMs === 0) return deps.look(0);
+  const deadline = deps.now() + waitMs;
+  for (;;) {
+    const left = Math.max(deadline - deps.now(), 0);
+    // 살피기 전에 듣기 시작해야 살피는 사이에 끝난 로드를 잃지 않는다.
+    const next = deps.loaded(left + REPLY_MS);
+    const view = await Promise.race([deps.look(left), next.result.then(() => undefined)]);
+    if (view || left === 0 || !(await next.result)) {
+      next.finish(false);
+      return view;
+    }
+  }
 }

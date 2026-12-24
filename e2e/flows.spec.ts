@@ -151,6 +151,55 @@ test('http 와 IP 주소는 요청할 때도, 이동이 끝난 문서에서도 �
   await moved.closed;
 });
 
+/** 확장이 다음에 칸을 기다리기 시작하면 `/late/` 화면이 옮겨 간다. */
+async function leaveWhileLooking(stack: Stack, url: string): Promise<void> {
+  await stack.extension.evaluate((go) => {
+    const original = chrome.scripting.executeScript;
+    chrome.scripting.executeScript = ((injection: chrome.scripting.ScriptInjection<unknown[], unknown>) => {
+      // 콜백 꼴이 아닌 쪽으로 부른다.
+      const result = (original as (this: unknown, i: typeof injection) => unknown).call(chrome.scripting, injection);
+      if (Number('args' in injection && injection.args?.[0]) > 0) {
+        chrome.scripting.executeScript = original;
+        void fetch(go, { mode: 'no-cors' });
+      }
+      return result;
+    }) as typeof original;
+  }, new URL('/late/go', url).href);
+}
+
+/** 칸을 기다리는 사이 옮겨 가는 화면에서 끝까지 로그인한다. */
+async function loginAfterLeaving(stack: Stack, path: string): Promise<void> {
+  const url = at(stack, path);
+  await leaveWhileLooking(stack, url);
+  const login = await request(stack, url);
+  await enter(await confirm(stack), CREDENTIALS);
+
+  await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'submitted' });
+  await login.closed;
+}
+
+test('칸을 기다리는 사이 스크립트로 로그인 문서에 옮겨 가면 그 문서에서 로그인한다', async ({ stack }) => {
+  await loginAfterLeaving(stack, '/late/');
+});
+
+test('옮겨 가며 옛 문서가 뒤로 가기 캐시에 남아도 새 문서에서 로그인한다', async ({ cachingStack }) => {
+  await loginAfterLeaving(cachingStack, '/late/?kept');
+});
+
+test('칸을 기다리는 사이 옮겨 간 문서가 IP 주소면 거절한다', async ({ stack }) => {
+  const url = at(stack, '/late/');
+  const to = `http://127.0.0.1:${new URL(url).port}/a/`;
+  await leaveWhileLooking(stack, url);
+  const login = await request(stack, `${url}?to=${encodeURIComponent(to)}`);
+
+  await expect(ended(stack, login.id)).resolves.toEqual({
+    id: login.id,
+    status: 'unsupported',
+    reason: 'insecure_address',
+  });
+  await login.closed;
+});
+
 test('개발 설정을 끄면 localhost 를 받지 않는다', async ({ stack }) => {
   const developer = (on: boolean) =>
     stack.extension.evaluate((value) => chrome.storage.local.set({ developer: value }), on);

@@ -1,6 +1,6 @@
 import type { FieldValues } from '@passknock/protocol';
 import type { Browser, DedicatedTab, PageTarget } from './browser.ts';
-import { settle, SETTLE_TIMEOUT_MS, type Settling } from './settle.ts';
+import { arrive, settle, SETTLE_TIMEOUT_MS, type Settling } from './settle.ts';
 
 const LOAD_TIMEOUT_MS = 15_000;
 const PAGE_SCRIPT = 'page.js';
@@ -64,6 +64,17 @@ function watchTab(tabId: number, timeoutMs: number, done: (change: { status?: st
     listeners.add(listener);
   });
   return { result, finish };
+}
+
+/** 다음 문서 로드. 탭이 닫히면 거짓. */
+function watchLoad(tabId: number, timeoutMs: number) {
+  const watch = watchTab(tabId, timeoutMs, (change) => change.status === 'complete');
+  const onClose = (id: number) => {
+    if (id === tabId) watch.finish(false);
+  };
+  closing.add(onClose);
+  void watch.result.then(() => closing.delete(onClose));
+  return watch;
 }
 
 const isLoaded = (tab: chrome.tabs.Tab) => tab.status === 'complete' && !!tab.url && tab.url !== 'about:blank';
@@ -142,7 +153,12 @@ async function submit(tabId: number, documentId: string, expected: PageTarget, v
 
 function dedicatedTab(tabId: number): DedicatedTab {
   return {
-    inspect: (waitMs) => inspect(tabId, waitMs),
+    inspect: (waitMs) =>
+      arrive(waitMs, {
+        look: (ms) => inspect(tabId, ms),
+        loaded: (ms) => watchLoad(tabId, ms),
+        now: () => Date.now(),
+      }),
     submit: (documentId, expected, values) => submit(tabId, documentId, expected, values),
     async close() {
       await chrome.tabs.remove(tabId).catch(() => {});
