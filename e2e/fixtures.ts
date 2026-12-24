@@ -89,7 +89,8 @@ export async function createToken(phone: Page, name: string, texts = ko): Promis
 }
 
 /**
- * 확장이 다시 붙기 전에 두는 간격(0.5초부터 두 배)의 타이머를 붙잡아 둔다. 20초 신호와 긴 타이머는 그대로다.
+ * 확장이 다시 붙기 전에 두는 타이머를 붙잡아 둔다. 부를 함수 이름(연결의 `open`, 묶으면 번호가 붙는다)으로 가린다.
+ * 로그인 흐름에도 같은 길이의 타이머가 있어 시간으로는 가릴 수 없다.
  * 돌려준 함수는 원래대로 되돌리고, 붙잡은 다시 붙기를 바로 부른다. 서버가 뜬 뒤에 한 번만 붙어
  * 실패가 쌓인 웹소켓을 크롬이 늦추지 않는다. `keep` 이면 그다음 다시 붙기도 붙잡는다.
  */
@@ -98,8 +99,8 @@ export async function holdReconnect(extension: Worker): Promise<(keep?: boolean)
     const real = globalThis.setTimeout;
     const held: (() => void)[] = [];
     let arrived = () => {};
-    const holding = (run: () => void, ms = 0) => {
-      if (ms < 500 || ms >= 20_000) return real(run, ms);
+    const holding = (run: () => void, ms?: number) => {
+      if (!/^open\d*$/.test(run.name)) return real(run, ms);
       held.push(run);
       arrived();
     };
