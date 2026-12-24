@@ -11,7 +11,8 @@ export interface Config {
   publicUrl: string;
   databasePath: string;
   port: number;
-  oidc: OidcConfig;
+  /** 없으면 설치 코드만으로 휴대폰을 등록한다. */
+  oidc: OidcConfig | undefined;
 }
 
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]']);
@@ -38,16 +39,29 @@ function allowedUsers(env: NodeJS.ProcessEnv): string[] {
   return users;
 }
 
+const OIDC_KEYS = [
+  'PASSKNOCK_OIDC_ISSUER',
+  'PASSKNOCK_OIDC_CLIENT_ID',
+  'PASSKNOCK_OIDC_CLIENT_SECRET',
+  'PASSKNOCK_ALLOWED_USERS',
+];
+
+/** 넷이 모두 비면 쓰지 않는다. 하나라도 있으면 넷이 다 있어야 한다. */
+function oidcConfig(env: NodeJS.ProcessEnv): OidcConfig | undefined {
+  if (!OIDC_KEYS.some((name) => env[name])) return undefined;
+  return {
+    issuer: issuerUrl(env),
+    clientId: required(env, 'PASSKNOCK_OIDC_CLIENT_ID'),
+    clientSecret: required(env, 'PASSKNOCK_OIDC_CLIENT_SECRET'),
+    allowedUsers: allowedUsers(env),
+  };
+}
+
 export function loadConfig(env: NodeJS.ProcessEnv): Config {
   return {
     publicUrl: new URL(required(env, 'PASSKNOCK_PUBLIC_URL')).origin,
     databasePath: required(env, 'PASSKNOCK_DB'),
     port: Number(env.PASSKNOCK_PORT ?? 8080),
-    oidc: {
-      issuer: issuerUrl(env),
-      clientId: required(env, 'PASSKNOCK_OIDC_CLIENT_ID'),
-      clientSecret: required(env, 'PASSKNOCK_OIDC_CLIENT_SECRET'),
-      allowedUsers: allowedUsers(env),
-    },
+    oidc: oidcConfig(env),
   };
 }

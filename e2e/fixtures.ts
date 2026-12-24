@@ -49,7 +49,7 @@ interface Rig {
   phone: Page;
   keys: { phone: BrowserDevice; extension: BrowserDevice };
   /** 저장소가 빈 새 휴대폰 화면 */
-  newPhone(): Promise<Page>;
+  newPhone(device?: (typeof devices)[string]): Promise<Page>;
   /** MCP 도구를 부르고 구조화된 결과를 준다. */
   mcp(tool: string, args: Record<string, string>): Promise<LoginState>;
   /** 서버를 다시 띄우고 확장이 스스로 붙을 때까지. `changes` 는 바꿀 환경변수다. */
@@ -116,23 +116,26 @@ interface RigOptions {
   extensionPath?: string;
   serve?: (databasePath: string, env: Record<string, string>) => Promise<ServerProcess>;
   env?: Record<string, string>;
+  /** 거짓이면 OIDC 설정이 없는 서버다. */
+  oidc?: boolean;
 }
 
 /** 서버, 로그인 사이트, 확장을 올린 브라우저, 첫 휴대폰. 등록과 페어링은 화면으로 한다. */
 async function withRig(
   use: (rig: Rig) => Promise<void>,
-  { ignoreDefaultArgs = [], extensionPath = EXTENSION, serve = startServer, env = {} }: RigOptions = {},
+  { ignoreDefaultArgs = [], extensionPath = EXTENSION, serve = startServer, env = {}, oidc: withOidc = true }: RigOptions = {},
 ): Promise<void> {
   const directory = await mkdtemp(join(tmpdir(), 'passknock-e2e-'));
   const databasePath = join(directory, 'passknock.db');
   const site = await startSite();
-  const oidc = await startFakeOidc();
+  const oidc = withOidc ? await startFakeOidc() : undefined;
+  // 없는 서버는 빈 값을 준다. 시험을 돌리는 셸의 값이 새어 들지 않는다.
   const server = await serve(databasePath, {
     ...env,
-    PASSKNOCK_OIDC_ISSUER: oidc.issuer,
-    PASSKNOCK_OIDC_CLIENT_ID: oidc.clientId,
-    PASSKNOCK_OIDC_CLIENT_SECRET: oidc.clientSecret,
-    PASSKNOCK_ALLOWED_USERS: oidc.user.sub,
+    PASSKNOCK_OIDC_ISSUER: oidc?.issuer ?? '',
+    PASSKNOCK_OIDC_CLIENT_ID: oidc?.clientId ?? '',
+    PASSKNOCK_OIDC_CLIENT_SECRET: oidc?.clientSecret ?? '',
+    PASSKNOCK_ALLOWED_USERS: oidc?.user.sub ?? '',
   });
   const context = await chromium.launchPersistentContext(join(directory, 'profile'), {
     channel: 'chromium',
@@ -141,13 +144,13 @@ async function withRig(
   });
   const phoneBrowser = await chromium.launch();
   const extension = context.serviceWorkers()[0] ?? (await context.waitForEvent('serviceworker'));
-  const newPhone = async () => (await phoneBrowser.newContext(devices['Pixel 7'])).newPage();
+  const newPhone = async (device = devices['Pixel 7']) => (await phoneBrowser.newContext(device)).newPage();
   const phone = await newPhone();
 
-  // 첫 휴대폰은 화면에서 로그인하고 서버가 낸 설치 코드로 등록한다.
+  // 첫 휴대폰은 화면에서 서버가 낸 설치 코드로 등록한다. OIDC 서버면 로그인부터 한다.
   // 지금 릴리스의 이미지는 앞의 글로 낸다.
   const installCode = /(?:설치 코드|Install code): (\S+)/.exec(server.logs.join('\n'))![1]!;
-  await registerPhone(phone, server.url, installCode);
+  await registerPhone(phone, server.url, installCode, withOidc);
   const settings = await context.newPage();
   await openSettings(extension, settings);
   await startPairing(settings, server.url);
@@ -196,7 +199,7 @@ async function withRig(
   await context.close();
   await server.stop();
   await site.close();
-  await oidc.close();
+  await oidc?.close();
   await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
 }
 
@@ -274,6 +277,7 @@ interface Fixtures {
   releaseServerStack: Stack;
   /** 지금 릴리스의 확장 zip 과 새 서버 */
   releaseExtensionStack: Stack;
+  soloStack: Stack;
   cachingStack: Stack;
   /** 가상 인증기의 PRF */
   hasPrf: boolean;
@@ -310,6 +314,13 @@ export const test = base.extend<Fixtures, { rig: Rig }>({
   freshStack: [
     // eslint-disable-next-line no-empty-pattern
     async ({}, use) => withRig((rig) => withStack(rig, use)),
+    { timeout: 10_000 },
+  ],
+
+  /** OIDC 설정이 없는 서버. 시험마다 따로 띄운다. */
+  soloStack: [
+    // eslint-disable-next-line no-empty-pattern
+    async ({}, use) => withRig((rig) => withStack(rig, use), { oidc: false }),
     { timeout: 10_000 },
   ],
 

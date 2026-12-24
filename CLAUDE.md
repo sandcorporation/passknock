@@ -7,7 +7,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 |---|---|
 | `protocol/` | 메시지 형식(버전 `v`), 요청·답의 서명과 암호화, 페어링(`join`·`approve`·`voucher`), 기기 서명 호출, IndexedDB 키 보관소. 서버·확장·휴대폰 웹이 같이 쓴다. 깔린 확장·서버는 판이 달라 서버→확장은 선택 항목만 더하고, 확장→서버의 새 항목·값은 `maxFormat`(`MESSAGE_FORMAT`)을 알린 서버에만 보낸다 |
 | `server/src/` | `auth`(토큰·기기 서명) · `oidc`·`web-login`(로그인·휴대폰 등록) · `install-code` · `pairing`·`pairing-api`(페어링 중계) · `requests`(요청 수명) · `extension-link`(웹소켓) · `phone-api`·`manage-api`(기기·토큰·기록) · `revocation`(폐기) · `push`·`push-api`·`push-transport`(알림, 공개 호스트만) · `mcp` · `db` · `clock` |
-| `server/web/` | 휴대폰 웹. `vault`(저장 DB `passknock-saved`·공개키 봉하기, 개인키는 패스키 PRF 로 감쌈)·`remember`(요청 하나의 저장·승인 판단, 떠 있는 지문 창 거두기, 저장값 지우기)·`registration`(모르는 기기 401)·`outdated`(서버의 휴대폰 웹이 새 판이면 다시 열기, 판 값은 `scripts/build.ts` 가 넣는다), `public/`(CSS·manifest·아이콘), `sw.ts`(알림만) |
+| `server/web/` | 휴대폰 웹. `vault`(저장 DB `passknock-saved`·공개키 봉하기, 개인키는 패스키 PRF 로 감쌈)·`remember`(요청 하나의 저장·승인 판단, 떠 있는 지문 창 거두기, 저장값 지우기)·`enroll`(미등록 화면, 서버의 `/auth/options` 를 따른다)·`registration`(모르는 기기 401)·`outdated`(서버의 휴대폰 웹이 새 판이면 다시 열기, 판 값은 `scripts/build.ts` 가 넣는다), `public/`(CSS·manifest·아이콘), `sw.ts`(알림만) |
 | `extension/src/` | `options`(설정·페어링 화면) · `login`(순서·화면마다 새 묶음) · `tabs`(전용 탭) · `settle`(누른 뒤 다음 화면) · `page/`(칸 찾기·입력·막는 것) · `connection`(서버) · `browser`(시험용 경계) |
 | `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/`. 공격 `attack.spec`(감지기·휴대폰 저장소 검색기 `leaks`, 건수 표 `counts-reporter` → 잡 요약)·거절 `refusals.spec`·버전 `compat.spec`(지금 릴리스는 `release.ts`) |
 | `scripts/ci/` | PR 검사의 계획·판정(`gate.ts`), 공개 저장소 검사, actionlint, 이미지 확인 |
@@ -18,7 +18,7 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 - `pnpm build` 확장 `extension/dist`, 휴대폰 웹 `server/web/dist`
 - `pnpm pack:extension` `dist/passknock-extension.zip` · `scripts/ci/actionlint.sh` · `node scripts/ci/public-check.ts` · `node scripts/ci/sea-smoke.ts`(build 뒤, 단일 실행 파일로 묶어 띄우기) · `scripts/ci/image-smoke.sh`(도커)
 - compose 는 `.env.example` 의 키. 이미지 안에서도 protocol 은 workspace 링크로 둔다
-- `pnpm start` 환경변수 `PASSKNOCK_PUBLIC_URL`, `PASSKNOCK_DB`, `PASSKNOCK_PORT`(기본 8080), `PASSKNOCK_OIDC_ISSUER`·`_CLIENT_ID`·`_CLIENT_SECRET`, `PASSKNOCK_ALLOWED_USERS`(쉼표. `@` 가 있으면 확인된 이메일, 없으면 `sub`). 제공자의 redirect URI 는 `<공개 주소>/auth/callback`
+- `pnpm start` 환경변수 `PASSKNOCK_PUBLIC_URL`, `PASSKNOCK_DB`, `PASSKNOCK_PORT`(기본 8080), OIDC(선택. 넷이 모두 비면 설치 코드만으로 등록, 하나라도 있으면 넷 다) `PASSKNOCK_OIDC_ISSUER`·`_CLIENT_ID`·`_CLIENT_SECRET`, `PASSKNOCK_ALLOWED_USERS`(쉼표. `@` 가 있으면 확인된 이메일, 없으면 `sub`). 제공자의 redirect URI 는 `<공개 주소>/auth/callback`
 - `pnpm install-code`(이미지 안에서는 `passknock install-code`) 새 설치 코드(`PASSKNOCK_DB`). 휴대폰이 없으면 시작할 때도 낸다
 - 서버는 묶지 않고 Node 타입 지우기로 돈다: import 는 `.ts` 확장자, `enum`·매개변수 속성 금지
 - 실행 파일로도 묶인다: 시작 코드에 최상위 `await` 금지, `import.meta.url` 과 휴대폰 웹 파일 읽기는 `static.ts` 만, 운영 의존성에 네이티브 모듈 금지

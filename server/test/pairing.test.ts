@@ -1,5 +1,6 @@
 // 페어링의 바깥 경계: 실제 서버에 새 기기와 승인하는 휴대폰의 순서를 그대로 돌린다.
 // 서버가 키를 바꿔치기하는 것은 오가는 JSON 을 고치는 중계로 흉내 낸다.
+import { createECDH, randomBytes } from 'node:crypto';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
 import {
@@ -58,13 +59,24 @@ let db: Database;
 let app: App;
 let port: number;
 let phone: Device;
+/** 알림이 나간 구독 주소 */
+let pushed: string[];
+
+const FIRST_PHONE = 'https://push.example.com/send/first';
 
 beforeEach(async () => {
   time = fakeClock();
   db = new Database(':memory:');
   phone = await device('phone');
   await db.addDevice('phone', phone.publicKey, time.clock.now());
-  app = createApp({ db, publicUrl: PUBLIC_URL, clock: time.clock });
+  const p256dh = createECDH('prime256v1').generateKeys().toString('base64url');
+  db.putPushSubscription(phone.deviceId, { endpoint: FIRST_PHONE, p256dh, auth: randomBytes(16).toString('base64url') });
+  pushed = [];
+  const pushTransport = ({ endpoint }: { endpoint: string }) => {
+    pushed.push(endpoint);
+    return Promise.resolve(201);
+  };
+  app = createApp({ db, publicUrl: PUBLIC_URL, clock: time.clock, pushTransport });
   await once(app.server.listen(0), 'listening');
   port = (app.server.address() as AddressInfo).port;
 });
@@ -153,6 +165,15 @@ describe('확인 번호 페어링', () => {
       approver: { deviceId: phone.deviceId, kind: 'phone', publicKey: phone.publicKey },
     });
     expect(registered(joiner)).toBe(kind);
+    // 새 휴대폰만 앞 휴대폰에 알린다.
+    expect(pushed).toEqual(kind === 'phone' ? [FIRST_PHONE] : []);
+  });
+
+  it('이미 등록된 휴대폰을 다시 연결하면 알리지 않는다', async () => {
+    const joiner = await device('phone');
+    await db.addDevice('phone', joiner.publicKey, time.clock.now());
+    await expect(approved(joiner)).resolves.toMatchObject({ ok: true });
+    expect(pushed).toEqual([]);
   });
 
   it('서버가 새 기기의 키를 바꿔치기하면 휴대폰이 확약 검사에서 멈춘다', async () => {

@@ -55,6 +55,16 @@ export const ExtensionMessage = z.discriminatedUnion('type', [
 ]);
 export type ExtensionMessage = z.infer<typeof ExtensionMessage>;
 
+/** GET /auth/options. 등록되지 않은 휴대폰이 묻는다. 이 둘 말고는 싣지 않는다. */
+export const EnrollOptions = z.strictObject({
+  v,
+  /** 로그인해야 등록할 수 있다. */
+  oidc: z.boolean(),
+  /** 살아 있는 설치 코드가 있다. */
+  installCode: z.boolean(),
+});
+export type EnrollOptions = z.infer<typeof EnrollOptions>;
+
 /** POST /auth/phone */
 export const PhoneRegistration = z.strictObject({
   v,

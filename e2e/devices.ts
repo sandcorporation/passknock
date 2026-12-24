@@ -34,10 +34,10 @@ export async function deviceKeyOf(target: Target): Promise<BrowserDevice> {
   return found!;
 }
 
-/** 로그인하고 설치 코드로 첫(또는 새로 낸 코드의) 휴대폰을 등록한다. */
-export async function registerPhone(phone: Page, serverUrl: string, installCode: string): Promise<void> {
+/** 설치 코드로 첫(또는 새로 낸 코드의) 휴대폰을 등록한다. `login` 이면 OIDC 로그인부터 한다. */
+export async function registerPhone(phone: Page, serverUrl: string, installCode: string, login = true): Promise<void> {
   await phone.goto(serverUrl);
-  await phone.getByRole('button', { name: '로그인' }).click();
+  if (login) await phone.getByRole('button', { name: '로그인' }).click();
   await phone.getByLabel('설치 코드').fill(installCode);
   await phone.getByRole('button', { name: '등록' }).click();
   await expect(phone.getByText('대기 중인 요청이 없습니다')).toBeVisible();

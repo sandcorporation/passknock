@@ -11,7 +11,7 @@ function serve(env: NodeJS.ProcessEnv): void {
   const db = new Database(config.databasePath);
   const app = createApp({ db, publicUrl: config.publicUrl, oidc: config.oidc, log: (line) => console.log(line) });
 
-  const install = installCodeAtStart(db, Date.now());
+  const install = installCodeAtStart(db, Date.now(), config.oidc !== undefined);
   if (install.status === 'issued') console.log(installCodeLine(install.code));
   if (install.status === 'blocked') {
     console.log('Install code is blocked. Issue a new one: docker compose exec passknock passknock install-code');

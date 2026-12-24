@@ -1,12 +1,18 @@
-// OIDC 로그인과 설치 코드 등록. 로그인 세션은 등록까지만 가는 자격이고 휴대폰 API 는 받지 않는다.
+// 설치 코드 등록과, 켜 두었으면 그 앞의 OIDC 로그인. 로그인 세션은 등록까지만 가는 자격이고 휴대폰 API 는 받지 않는다.
 import { randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { deviceIdOf, isSigningPublicKey, PhoneRegistration } from '@passknock/protocol';
+import {
+  deviceIdOf,
+  isSigningPublicKey,
+  PhoneRegistration,
+  PROTOCOL_VERSION,
+  type EnrollOptions,
+} from '@passknock/protocol';
 import type { DeviceAuth } from './auth.ts';
 import type { Clock } from './clock.ts';
 import type { OidcConfig } from './config.ts';
 import { parseJson, readBody, send } from './http.ts';
-import { redeemInstallCode, type Redemption } from './install-code.ts';
+import { hasLiveInstallCode, redeemInstallCode, wrongCodeWindow, type Redemption } from './install-code.ts';
 import { OidcLogin, type LoginAttempt } from './oidc.ts';
 
 export const LOGIN_TTL_MS = 10 * 60_000;
@@ -75,24 +81,27 @@ function errorCode(error: unknown): string {
 
 export function webLogin(
   { db, clock, audience }: DeviceAuth,
-  config: OidcConfig,
+  config: OidcConfig | undefined,
   log: (line: string) => void,
   closing: AbortSignal,
+  phoneAdded: () => void,
 ) {
-  const oidc = new OidcLogin(config, `${audience}/auth/callback`, closing);
+  const oidc = config && new OidcLogin(config, `${audience}/auth/callback`, closing);
+  /** OIDC 가 없으면 로그인 대신 틀린 답의 속도를 제한한다. */
+  const countWrong = oidc ? undefined : wrongCodeWindow();
   const attempts = new Expiring<LoginAttempt>(clock);
   const sessions = new Expiring<true>(clock);
   const secure = audience.startsWith('https:');
   const attemptCookie = cookie('login', secure);
   const sessionCookie = cookie('session', secure);
 
-  async function login(res: ServerResponse): Promise<void> {
+  async function login(oidc: OidcLogin, res: ServerResponse): Promise<void> {
     const { attempt, url } = await oidc.begin();
     res.setHeader('set-cookie', attemptCookie.set(attempts.add(attempt)));
     redirect(res, url.href);
   }
 
-  async function callback(req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
+  async function callback(oidc: OidcLogin, req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> {
     const attemptId = attemptCookie.read(req);
     const attempt = attempts.get(attemptId);
     attempts.delete(attemptId);
@@ -110,7 +119,7 @@ export function webLogin(
     // 브라우저는 POST 에 Origin 을 붙인다. 다른 출처의 페이지가 세션 쿠키로 부르지 못한다.
     if (req.headers.origin !== audience) return send(res, 403);
     const sessionId = sessionCookie.read(req);
-    if (!sessions.get(sessionId)) return send(res, 401);
+    if (oidc && !sessions.get(sessionId)) return send(res, 401);
     const body = await readBody(req);
     if (body === undefined) return send(res, 413);
     const registration = PhoneRegistration.safeParse(parseJson(body));
@@ -119,11 +128,14 @@ export function webLogin(
     if (!(await isSigningPublicKey(publicKey))) return send(res, 400);
 
     const id = await deviceIdOf(publicKey);
-    const redemption = redeemInstallCode(db, code, { id, publicKey }, clock.now());
+    const redemption = redeemInstallCode(db, code, { id, publicKey }, clock.now(), countWrong);
     if (redemption === 'registered') {
-      sessions.delete(sessionId);
-      res.setHeader('set-cookie', sessionCookie.clear());
+      if (oidc) {
+        sessions.delete(sessionId);
+        res.setHeader('set-cookie', sessionCookie.clear());
+      }
       log(`phone registered ${id}`);
+      phoneAdded();
     }
     send(res, REDEMPTION_STATUS[redemption]);
   }
@@ -131,10 +143,19 @@ export function webLogin(
   return async (req: IncomingMessage, res: ServerResponse, url: URL): Promise<void> => {
     const route = `${req.method} ${url.pathname}`;
     if (route === 'POST /auth/phone') return registerPhone(req, res);
+    if (route === 'GET /auth/options') {
+      const options: EnrollOptions = {
+        v: PROTOCOL_VERSION,
+        oidc: oidc !== undefined,
+        installCode: hasLiveInstallCode(db, oidc !== undefined),
+      };
+      return send(res, 200, options);
+    }
+    if (!oidc) return send(res, 404);
     if (route === 'GET /auth/session') return send(res, sessions.get(sessionCookie.read(req)) ? 204 : 401);
     if (route !== 'GET /auth/login' && route !== 'GET /auth/callback') return send(res, 404);
     try {
-      await (route === 'GET /auth/login' ? login(res) : callback(req, res, url));
+      await (route === 'GET /auth/login' ? login(oidc, res) : callback(oidc, req, res, url));
     } catch (error) {
       log(`login failed ${errorCode(error)}`);
       redirect(res, '/?login=failed');
