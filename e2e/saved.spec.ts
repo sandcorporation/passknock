@@ -723,7 +723,10 @@ test('rejected 로 끝난 요청의 값은 저장하지 않는다', async ({ sta
   expect(await savedOrigins(phone)).toEqual([]);
 });
 
-/** 다음 지문 창의 결과를 돌려준 함수를 부를 때까지 붙든다. 그 함수는 늦은 결과가 화면에 닿을 때까지 기다린다. */
+/**
+ * 다음 지문 창의 결과를 돌려준 함수를 부를 때까지 붙든다. 그 함수는 늦은 결과가 화면에 닿을 때까지 기다린다.
+ * 거두는 것을 듣지 않는 브라우저처럼 `signal` 은 넘기지 않는다.
+ */
 async function holdFingerprint(phone: Page, call: 'create' | 'get'): Promise<() => Promise<void>> {
   await phone.evaluate((name) => {
     const credentials = navigator.credentials;
@@ -733,7 +736,7 @@ async function holdFingerprint(phone: Page, call: 'create' | 'get'): Promise<() 
     let finished: Promise<unknown> = Promise.resolve();
     Object.assign(credentials, {
       [name]: (options: unknown) => {
-        const result = real(options);
+        const result = real({ ...(options as CredentialRequestOptions), signal: undefined });
         finished = held.then(() => result);
         return finished;
       },
@@ -779,6 +782,127 @@ for (const [name, call] of [
     phone.removeAllListeners('request');
   });
 }
+
+/** 이 화면에서 뜨는 지문 창을 지켜본다. 돌려준 함수는 창마다 지금 어떤지(`open`, `touched`, 오류 이름)를 준다. */
+async function watchPrompts(phone: Page): Promise<() => Promise<string[]>> {
+  await phone.evaluate(() => {
+    const prompts: string[] = [];
+    const credentials = navigator.credentials;
+    for (const name of ['create', 'get'] as const) {
+      const real = credentials[name].bind(credentials) as (options: unknown) => Promise<unknown>;
+      Object.assign(credentials, {
+        [name]: (options: unknown) => {
+          const at = prompts.push('open') - 1;
+          const result = real(options);
+          result.then(
+            () => (prompts[at] = 'touched'),
+            (error: Error) => (prompts[at] = error.name),
+          );
+          return result;
+        },
+      });
+    }
+    Object.assign(globalThis, { pkPrompts: prompts });
+  });
+  return () => phone.evaluate(() => (globalThis as unknown as { pkPrompts: string[] }).pkPrompts);
+}
+
+/** 이 화면이 낸 답의 수 */
+function countAnswers(phone: Page): { count: number; stop(): void } {
+  const counted = { count: 0, stop: () => void phone.off('request', count) };
+  const count = (sent: { url(): string }) => void (counted.count += sent.url().includes('/answer') ? 1 : 0);
+  phone.on('request', count);
+  return counted;
+}
+
+for (const [name, call, how, shown] of [
+  ['저장값을 쓰려던', 'get', 'cancel', '실패'],
+  ['저장하려던', 'create', 'expire', '만료'],
+] as const) {
+  test(`${name} 지문 창이 떠 있는 채 요청이 ${shown}로 끝나면 창을 거둔다`, async ({ stack, authenticator }) => {
+    const { url } = stack.address();
+    const { phone } = stack;
+    if (call === 'get') await save(stack, url);
+    const login = await requestAgain(stack, url);
+    if (call === 'create') await confirm(stack);
+    else await drawn(phone, 'button', '직접 입력');
+    const prompts = await watchPrompts(phone);
+    const answers = countAnswers(phone);
+    await authenticator.touching(false);
+    if (call === 'get') await useSaved(phone);
+    else await enter(phone, CREDENTIALS);
+    await expect.poll(prompts).toEqual(['open']);
+
+    if (how === 'cancel') await stack.mcp('cancel_login', { id: login.id });
+    else stack.server.expireRequests();
+
+    await expect(phone.getByRole('status')).toHaveText(shown);
+    await expect.poll(prompts).toEqual(['AbortError']);
+    expect(answers.count).toBe(0);
+    answers.stop();
+  });
+}
+
+test('지문 창이 떠 있는 채 다음 화면이 오면 창을 거두고, 다음 창은 뜬다', async ({ stack, authenticator }) => {
+  const { url, domain } = stack.address();
+  const { phone } = stack;
+  await save(stack, url);
+  // 사이트가 저장된 비밀번호를 거절하게 바꿔, 다른 화면에서 낸 값 뒤에 다시 묻게 한다.
+  stack.site.accounts.set(domain, { ...MARK, password: 'other' });
+  const restore = await shortenQuiet(stack);
+  await requestAgain(stack, url);
+  await drawn(phone, 'button', '직접 입력');
+  const prompts = await watchPrompts(phone);
+  await authenticator.touching(false);
+  await useSaved(phone);
+  await expect.poll(prompts).toEqual(['open']);
+
+  const second = await phone.context().newPage();
+  await second.goto(stack.server.url);
+  await enter(second, CREDENTIALS);
+
+  await expect(phone.getByRole('alert')).toHaveText('사이트가 거절 · 남은 횟수 2');
+  await expect.poll(prompts).toEqual(['AbortError']);
+  await second.close();
+  await restore();
+});
+
+test('저장하려던 지문 창이 떠 있는 채 모두 지우면 창을 거두고, 값은 나가되 저장하지 않는다', async ({ stack, authenticator }) => {
+  const { url } = stack.address();
+  const { phone } = stack;
+  await save(stack, url);
+  // 패스키 id 만 남긴다. 다음 저장은 키 쌍을 만들려고 창을 띄운다.
+  await phone.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        const open = indexedDB.open('passknock-saved');
+        open.onsuccess = () => {
+          const transaction = open.result.transaction('passkey', 'readwrite');
+          const store = transaction.objectStore('passkey');
+          const read = store.get('self');
+          read.onsuccess = () => store.put({ id: (read.result as { id: Uint8Array }).id }, 'self');
+          transaction.oncomplete = () => {
+            open.result.close();
+            resolve();
+          };
+        };
+      }),
+  );
+  const login = await requestAgain(stack, url);
+  await drawn(phone, 'label', '비밀번호');
+  const prompts = await watchPrompts(phone);
+  await authenticator.touching(false);
+  await enter(phone, CREDENTIALS);
+  await expect.poll(prompts).toEqual(['open']);
+
+  await openSettingsTab(phone);
+  await phone.getByRole('button', { name: '모두 지우기' }).click();
+  await expect.poll(prompts).toEqual(['AbortError']);
+  await phone.getByRole('button', { name: '대기' }).click();
+
+  await submitted(stack, login.id);
+  expect(await storedOn(phone)).toMatchObject({ rows: [], passkey: undefined });
+});
 
 const openSettingsTab = (phone: Page) => phone.getByRole('button', { name: '설정' }).click();
 
@@ -908,6 +1032,25 @@ test('입력 화면을 켜 둔 채 등록이 풀리면 지우고, 그 뒤에 눌
   await expect(phone.getByText('등록되지 않은 기기')).toBeVisible();
   expect(await storedOn(phone)).toMatchObject(NOTHING_SAVED);
   expect(authenticator.touches).toEqual([]);
+});
+
+test('지문 창이 떠 있는 채 등록이 풀리면 창을 거두고 값을 내지 않는다', async ({ freshStack: stack }) => {
+  const { phone } = stack;
+  const authenticator = await addAuthenticator(phone, true);
+  await request(stack, stack.address().url);
+  await confirm(stack);
+  const prompts = await watchPrompts(phone);
+  const answers = countAnswers(phone);
+  await authenticator.touching(false);
+  await enter(phone, CREDENTIALS);
+  await expect.poll(prompts).toEqual(['open']);
+
+  await revoke(stack);
+
+  await expect(phone.getByText('등록되지 않은 기기')).toBeVisible();
+  await expect.poll(prompts).toEqual(['AbortError']);
+  expect(answers.count).toBe(0);
+  expect(await storedOn(phone)).toMatchObject(NOTHING_SAVED);
 });
 
 test('등록이 풀린 뒤 다시 열면 저장값과 패스키 정보를 지운다', async ({ freshStack: stack }) => {

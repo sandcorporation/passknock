@@ -13,6 +13,7 @@ import { loadOrCreateDeviceKey, pinnedPublicKey, syncPins, type DeviceKey } from
 import { enroll } from './enroll.ts';
 import { askConfirmation, askSaved, askValues, STATUS, type Choice } from './form.ts';
 import { tabBar } from './manage.ts';
+import { browserPage, reopenIfOutdated } from './outdated.ts';
 import { watchPairings } from './pairing.ts';
 import { browserDeps, createPoll, type Poll } from './poll.ts';
 import { resync } from './push.ts';
@@ -95,7 +96,7 @@ async function answer(
     if (choice.kind === 'deny' || choice.kind === 'close') return dismiss(choice.kind);
     if (choice.kind === 'saved') {
       values = await memory.approve();
-      if (watching.signal.aborted) return 'failed';
+      if (watching.signal.aborted || memory.dropped()) return 'failed';
     }
   }
   if (!values) {
@@ -104,10 +105,10 @@ async function answer(
     typed = input;
     ({ values } = input);
     // 처음 저장하는 휴대폰은 지문을 묻는다. 사용자가 누른 순간이라야 창이 뜬다. 취소해도 값은 보낸다.
-    if (input.keep) await memory.hold();
+    if (input.keep && !(await memory.hold())) typed = {};
   }
-  // 지문 창이 떠 있는 사이에 끝났거나 화면이 바뀌었으면 보내지 않는다.
-  if (watching.signal.aborted) return 'failed';
+  // 지문 창이 떠 있는 사이에 끝났거나, 화면이 바뀌었거나, 등록이 풀렸으면 보내지 않는다.
+  if (watching.signal.aborted || memory.dropped()) return 'failed';
   memory.sent(bundle, values, typed);
   const sealed = await sealAnswer(bundle, values, key);
   return (await post(call, bundle, 'answer', JSON.stringify(sealed))).ok ? 'sent' : 'failed';
@@ -139,12 +140,16 @@ async function follow(
   for (;;) {
     const bundle = await verified(screen.request, key, poll);
     if (!bundle) {
+      // 새 판이 서명하는 글을 이 화면이 모르는 것일 수 있다. 받아들이지 않고 새 판으로 다시 연다.
+      if (await reopenIfOutdated(browserPage)) return true;
       refused.add(screen.request.bundle.requestId);
       root.replaceChildren();
       notice.textContent = '요청의 서명을 확인할 수 없습니다';
       return true;
     }
     const watching = new AbortController();
+    // 이 화면이 끝나거나 바뀌면 떠 있는 지문 창을 거둔다.
+    watching.signal.addEventListener('abort', memory.withdraw);
     const changed = watch(poll, bundle, watching.signal)
       .catch(() => undefined)
       .then((update) => {
@@ -166,7 +171,7 @@ async function follow(
     }
     if (acted === 'sent') notice.textContent = '보냈습니다';
     else {
-      // 떠 있는 지문 창의 늦은 결과가 이 화면에 닿지 않게 한다.
+      // 떠 있는 지문 창을 거두고, 늦은 결과가 이 화면에 닿지 않게 한다.
       watching.abort();
       root.replaceChildren();
     }
@@ -255,7 +260,8 @@ async function run(): Promise<void> {
   }
 }
 
-run().catch(() => {
+// 서버가 새 판이면 답을 읽지 못해 여기로 온다.
+run().catch(async () => {
   stop();
-  notice.textContent = '서버에 연결할 수 없습니다';
+  if (!(await reopenIfOutdated(browserPage))) notice.textContent = '서버에 연결할 수 없습니다';
 });

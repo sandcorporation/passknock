@@ -58,9 +58,9 @@ export interface SavedStore {
 export interface Passkeys {
   /** 브라우저가 플랫폼 인증기나 PRF 를 못 한다고 알리면 거짓 */
   available(): Promise<boolean>;
-  /** 지문 창이 뜬다. 취소와 막힘은 던진다. */
-  create(userId: Bytes, salt: Bytes): Promise<{ id: Bytes; enabled: boolean; prf?: BufferSource }>;
-  get(id: Bytes, salt: Bytes): Promise<BufferSource | undefined>;
+  /** 지문 창이 뜬다. 취소와 막힘은 던진다. `signal` 로 거두면 창을 닫고 던진다. */
+  create(userId: Bytes, salt: Bytes, signal: AbortSignal): Promise<{ id: Bytes; enabled: boolean; prf?: BufferSource }>;
+  get(id: Bytes, salt: Bytes, signal: AbortSignal): Promise<BufferSource | undefined>;
 }
 
 export interface Vault {
@@ -86,23 +86,24 @@ async function baseKey(prf: BufferSource): Promise<CryptoKey> {
 
 /**
  * 지문을 묻고 바탕 키를 준다. 패스키가 없으면 만든다. 사용자가 누른 자리에서 바로 부른다.
- * 취소·막힘·PRF 불가면 undefined. 불가로 적는 것은 만든 결과의 `enabled` 가 참이 아닐 때뿐이다.
+ * 취소·막힘·거둠·PRF 불가면 undefined. 불가로 적는 것은 만든 결과의 `enabled` 가 참이 아닐 때뿐이다.
  */
 export async function unlock(
   { store, passkeys, deviceId }: Vault,
   known: { id: Bytes } | undefined,
+  signal: AbortSignal,
 ): Promise<{ id: Bytes; base: CryptoKey } | undefined> {
   try {
     let id = known?.id;
     let prf: BufferSource | undefined;
     if (!id) {
-      const made = await passkeys.create(utf8(deviceId), PRF_SALT);
+      const made = await passkeys.create(utf8(deviceId), PRF_SALT, signal);
       const next: Passkey = made.enabled ? { id: made.id } : { unsupported: true };
       await store.changePasskey((current) => (keysOf(current) ? undefined : next));
       if (!made.enabled) return undefined;
       ({ id, prf } = made);
     }
-    prf ??= await passkeys.get(id, PRF_SALT);
+    prf ??= await passkeys.get(id, PRF_SALT, signal);
     return prf && { id, base: await baseKey(prf) };
   } catch {
     return undefined;
@@ -146,12 +147,12 @@ export async function openKeys(base: CryptoKey, { publicKey, iv, wrapped }: Save
  * 공개키가 없으면 지문을 묻고 키 쌍을 만들어 둔다. 있거나 PRF 불가인 휴대폰에는 아무것도 묻지 않는다.
  * 취소하거나 막히면 키 쌍 없이 돌아온다. 던지지 않는다.
  */
-export async function ensureKeys(vault: Vault): Promise<void> {
+export async function ensureKeys(vault: Vault, signal: AbortSignal): Promise<void> {
   const { store } = vault;
   try {
     const passkey = await store.passkey();
     if (passkey && ('unsupported' in passkey || passkey.keys)) return;
-    const opened = await unlock(vault, passkey);
+    const opened = await unlock(vault, passkey, signal);
     if (!opened) return;
     const { id, base } = opened;
     const keys = await makeKeys(base);
@@ -285,8 +286,9 @@ export const browserPasskeys: Passkeys = {
     const capabilities = await PublicKeyCredential.getClientCapabilities?.();
     return capabilities?.['extension:prf'] !== false;
   },
-  async create(userId, salt) {
+  async create(userId, salt, signal) {
     const credential = (await navigator.credentials.create({
+      signal,
       publicKey: {
         rp: { name: 'passknock' },
         user: { id: userId, name: 'passknock', displayName: 'passknock' },
@@ -308,8 +310,9 @@ export const browserPasskeys: Passkeys = {
     const first = prf?.results?.first;
     return { id: new Uint8Array(credential.rawId), enabled: prf?.enabled === true, ...(first && { prf: first }) };
   },
-  async get(id, salt) {
+  async get(id, salt, signal) {
     const credential = (await navigator.credentials.get({
+      signal,
       publicKey: {
         challenge: crypto.getRandomValues(new Uint8Array(32)),
         allowCredentials: [{ type: 'public-key', id }],
