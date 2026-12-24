@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import type { Page } from '@playwright/test';
 import { expect, test, type LoginState, type Stack } from './fixtures.ts';
 import { MARK } from './site/server.ts';
+import { field } from './steps.ts';
 
 /** 이 시험만 쓰는 호스트의 주소 */
 const at = (stack: Stack, path: string) => new URL(path, stack.address().url).href;
@@ -27,7 +28,7 @@ async function confirm(stack: Stack): Promise<Page> {
 }
 
 async function enter(phone: Page, values: Record<string, string>): Promise<void> {
-  for (const [label, value] of Object.entries(values)) await phone.getByLabel(label).fill(value);
+  for (const [label, value] of Object.entries(values)) await (await field(phone, label)).fill(value);
   await phone.getByRole('button', { name: '로그인' }).click();
 }
 

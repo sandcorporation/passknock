@@ -23,9 +23,21 @@ export async function confirm(stack: Stack): Promise<Page> {
   return stack.phone;
 }
 
+/**
+ * 휴대폰에 `label` 의 칸이 그려진 프레임에 알아챈다. Playwright 의 재시도는 간격이 0.5초까지 늘어,
+ * 화면이 넘어갈 때마다 그만큼 늦게 알 수 있다.
+ */
+export async function field(phone: Page, label: string) {
+  await phone.waitForFunction(
+    (text) => [...document.querySelectorAll('label')].some((node) => node.textContent === text),
+    label,
+  );
+  return phone.getByLabel(label);
+}
+
 export async function enter(phone: Page, values: Partial<Record<keyof typeof LABELS, string>>): Promise<void> {
   for (const [kind, value] of Object.entries(values)) {
-    await phone.getByLabel(LABELS[kind as keyof typeof LABELS]).fill(value);
+    await (await field(phone, LABELS[kind as keyof typeof LABELS])).fill(value);
   }
   await phone.getByRole('button', { name: '로그인' }).click();
 }
