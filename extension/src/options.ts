@@ -139,6 +139,7 @@ chrome.storage.onChanged.addListener((changes, area) => {
 
 void (async () => {
   const stored = await chrome.storage.local.get('developer');
-  developer.checked = stored.developer === true;
+  // 읽는 사이에 사용자가 켠 것은 끄지 않는다.
+  developer.checked ||= stored.developer === true;
   await render();
 })();

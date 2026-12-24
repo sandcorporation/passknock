@@ -139,3 +139,25 @@ test('새 설치 코드로 등록한 휴대폰은 확장이 다시 페어링하�
   await confirmAndFill(replacement);
   await expect(statusOf(stack, id)).resolves.toBe('submitted');
 });
+
+test('확장 설정 화면이 저장한 것을 읽기 전에 켠 「개발 설정」은 읽은 뒤에도 켜져 있다', async ({ stack }) => {
+  const settings = await stack.context.newPage();
+  // 느린 기계를 만든다: 읽기를 붙잡았다가, 저장한 것이 없다는 답을 준다.
+  await settings.addInitScript(() => {
+    const get = chrome.storage.local.get.bind(chrome.storage.local) as (keys: unknown) => Promise<object>;
+    const held = new Promise<void>((release) => Object.assign(globalThis, { pkRelease: release }));
+    Object.assign(chrome.storage.local, {
+      get: async (keys: unknown) => (keys === 'developer' ? held.then(() => ({})) : get(keys)),
+    });
+  });
+  await openSettings(stack.extension, settings);
+  const developer = settings.getByLabel('개발 설정');
+  await developer.check();
+
+  await settings.evaluate(() => (globalThis as unknown as { pkRelease(): void }).pkRelease());
+
+  // 상태 줄은 읽은 것을 화면에 넣은 뒤에 그린다.
+  await expect(settings.getByText(`페어링됨: ${stack.server.url}`)).toBeVisible();
+  await expect(developer).toBeChecked();
+  await settings.close();
+});
