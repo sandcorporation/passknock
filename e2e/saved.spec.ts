@@ -4,7 +4,7 @@ import { deviceIdOf } from '@passknock/protocol';
 import { Database } from '../server/src/db.ts';
 import { addAuthenticator, expect, test, type Stack } from './fixtures.ts';
 import { MARK, startSite } from './site/server.ts';
-import { callAs, confirm, ended, enter, postsTo, request, requestAgain, shortenQuiet } from './steps.ts';
+import { callAs, confirm, drawn, ended, enter, field, postsTo, request, requestAgain, shortenQuiet, tap } from './steps.ts';
 
 const CREDENTIALS = { username: MARK.username, password: MARK.password };
 
@@ -37,20 +37,87 @@ function storedOn(phone: Page) {
 
 const savedOrigins = async (phone: Page) => (await storedOn(phone)).rows.map((row) => row.origin);
 
-const useSaved = (phone: Page) => phone.getByRole('button', { name: '저장된 계정으로 로그인' }).click();
+interface Attached {
+  label: string | undefined;
+  /** 이 칸에 `type` 을 넣은 값 모두 */
+  types: string[];
+  /** 문서에 붙는 순간의 글자 가림 */
+  masking: string;
+}
 
-async function submitted(stack: Stack, id: string): Promise<void> {
+/**
+ * 페이지의 스크립트보다 먼저 `type` 속성과 `setAttribute` 를 지켜본다. 돌려준 함수는 그 칸에 지금까지 일어난 일을 준다.
+ * `canMask` 가 거짓이면 글자 가림 CSS 를 모르는 브라우저다.
+ */
+async function watchFields(phone: Page, canMask = true) {
+  const script = await phone.addInitScript((masks) => {
+    if (!masks) {
+      const supports = CSS.supports.bind(CSS) as (...query: string[]) => boolean;
+      CSS.supports = (...query: string[]) => !query[0]!.includes('text-security') && supports(...query);
+    }
+    const typesOf = new WeakMap<Element, string[]>();
+    const record = (input: Element, value: string) => {
+      const types = typesOf.get(input) ?? [];
+      types.push(value);
+      typesOf.set(input, types);
+    };
+    const type = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'type')!;
+    Object.defineProperty(HTMLInputElement.prototype, 'type', {
+      ...type,
+      set(this: HTMLInputElement, value: string) {
+        record(this, value);
+        type.set!.call(this, value);
+      },
+    });
+    const setAttribute = Reflect.get(Element.prototype, 'setAttribute');
+    Element.prototype.setAttribute = function (name, value) {
+      if (name.toLowerCase() === 'type') record(this, value);
+      setAttribute.call(this, name, value);
+    };
+    const attached: Attached[] = [];
+    const replaceChildren = Reflect.get(Element.prototype, 'replaceChildren');
+    Element.prototype.replaceChildren = function (...nodes) {
+      for (const node of nodes) {
+        if (!(node instanceof HTMLElement)) continue;
+        for (const input of node.querySelectorAll('input')) {
+          attached.push({
+            label: node.querySelector(`label[for="${input.id}"]`)?.textContent ?? undefined,
+            types: typesOf.get(input) ?? [],
+            masking: input.style.getPropertyValue('-webkit-text-security'),
+          });
+        }
+      }
+      replaceChildren.apply(this, nodes);
+    };
+    Object.assign(globalThis, { pkAttached: attached });
+  }, canMask);
+  return {
+    /** 휴대폰 화면은 시험끼리 함께 쓴다. */
+    stop: () => script.dispose(),
+    async of(label: string): Promise<Attached[]> {
+      const attached = await phone.evaluate(() => (globalThis as unknown as { pkAttached: Attached[] }).pkAttached);
+      return attached.filter((input) => input.label === label);
+    },
+  };
+}
+
+const NOT_SAVED = '제출 · 이 휴대폰에는 저장되지 않음';
+
+const useSaved = (phone: Page) => tap(phone, '저장된 계정으로 로그인');
+
+/** AI 는 상태만 받는다. 저장 여부는 휴대폰의 끝 글에만 있다. */
+async function submitted(stack: Stack, id: string, shown = '제출'): Promise<void> {
   await expect(ended(stack, id)).resolves.toEqual({ id, status: 'submitted' });
   // 저장한 뒤에 끝 상태를 보인다.
-  await expect(stack.phone.getByRole('status')).toHaveText('제출');
+  await expect(stack.phone.getByRole('status')).toHaveText(shown);
 }
 
 /** 직접 쳐서 로그인하고 저장한다. 처음 보는 호스트다. 문서를 옮기는 사이트의 준비 걸음이라 조용한 시간을 당긴다. */
-async function save(stack: Stack, url: string): Promise<void> {
+async function save(stack: Stack, url: string, shown?: string): Promise<void> {
   const restore = await shortenQuiet(stack);
   const login = await request(stack, url);
   await enter(await confirm(stack), CREDENTIALS);
-  await submitted(stack, login.id);
+  await submitted(stack, login.id, shown);
   await restore();
 }
 
@@ -102,6 +169,7 @@ for (const { name, path, typed, after } of SHAPES) {
 }
 
 test('저장을 쓰는 화면의 칸은 암호 관리자가 알아보지 못하고 비밀번호는 가린다', async ({ stack, authenticator }) => {
+  const fields = await watchFields(stack.phone);
   await request(stack, stack.address().url);
   const phone = await confirm(stack);
 
@@ -117,10 +185,29 @@ test('저장을 쓰는 화면의 칸은 암호 관리자가 알아보지 못하�
   const password = phone.getByLabel('비밀번호');
   await expect(password).toHaveAttribute('type', 'text');
   await expect(password).toHaveCSS('-webkit-text-security', 'disc');
+  // 한 번도 `password` 였던 적이 없고, 붙을 때 이미 가려져 있다.
+  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', types: ['text'], masking: 'disc' }]);
   expect(authenticator.touches).toEqual([]);
+  await fields.stop();
+});
+
+test('글자 가림을 모르는 브라우저의 비밀번호 칸은 type=password 를 그대로 쓴다', async ({ stack, authenticator }) => {
+  const fields = await watchFields(stack.phone, false);
+  await request(stack, stack.address().url);
+  const phone = await confirm(stack);
+
+  await expect(phone.getByLabel('이 휴대폰에 저장')).toBeChecked();
+  const password = phone.getByLabel('비밀번호');
+  await expect(password).toHaveAttribute('type', 'password');
+  await expect(password).toHaveAttribute('autocomplete', 'off');
+  await expect(password).not.toHaveAttribute('name');
+  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', types: ['password'], masking: '' }]);
+  expect(authenticator.touches).toEqual([]);
+  await fields.stop();
 });
 
 test('저장을 못 쓰는 기기의 칸은 지금 그대로다', async ({ stack }) => {
+  const fields = await watchFields(stack.phone);
   await request(stack, stack.address().url);
   const phone = await confirm(stack);
 
@@ -134,7 +221,9 @@ test('저장을 못 쓰는 기기의 칸은 지금 그대로다', async ({ stack
     await expect(input).toHaveAttribute('type', type);
     await expect(input).toHaveAttribute('autocomplete', autocomplete);
   }
+  expect(await fields.of('비밀번호')).toEqual([{ label: '비밀번호', types: ['password'], masking: '' }]);
   await expect(phone.getByRole('checkbox')).toHaveCount(0);
+  await fields.stop();
 });
 
 test.describe('PRF 없는 인증기', () => {
@@ -142,7 +231,7 @@ test.describe('PRF 없는 인증기', () => {
 
   test('저장하지 않고, 판정 뒤로 저장 칸이 없고, 매번 입력으로 된다', async ({ stack, authenticator }) => {
     const { url } = stack.address();
-    await save(stack, url);
+    await save(stack, url, NOT_SAVED);
     const { phone } = stack;
     expect(await savedOrigins(phone)).toEqual([]);
     expect(authenticator.touches).toEqual(['create']);
@@ -152,6 +241,24 @@ test.describe('PRF 없는 인증기', () => {
     await expect(phone.getByRole('checkbox')).toHaveCount(0);
     await enter(phone, CREDENTIALS);
     await submitted(stack, again.id);
+    expect(authenticator.touches).toEqual(['create']);
+  });
+});
+
+test.describe('PRF 없는 인증기의 거절', () => {
+  test.use({ hasPrf: false });
+
+  test('저장을 켜고 낸 비밀번호가 거절돼 다시 넣으면, 저장 칸이 없어도 저장되지 않았다고 알린다', async ({ stack, authenticator }) => {
+    const login = await request(stack, stack.address().url);
+    const phone = await confirm(stack);
+    await enter(phone, { ...CREDENTIALS, password: 'wrong' });
+    await expect(phone.getByRole('alert')).toHaveText('사이트가 거절 · 남은 횟수 2');
+    await expect(phone.getByRole('checkbox')).toHaveCount(0);
+
+    await enter(phone, CREDENTIALS);
+
+    await submitted(stack, login.id, NOT_SAVED);
+    expect(await savedOrigins(phone)).toEqual([]);
     expect(authenticator.touches).toEqual(['create']);
   });
 });
@@ -167,8 +274,8 @@ test('다른 호스트·포트·보내는 곳에는 저장값이 없고, 옮긴 
 
   for (const target of [new URL('/away/', url).href, otherPort]) {
     const login = await requestAgain(stack, target);
-    if (target === otherPort) await phone.getByRole('button', { name: '주소 확인' }).click();
-    await expect(phone.getByLabel('비밀번호')).toBeVisible();
+    if (target === otherPort) await tap(phone, '주소 확인');
+    await expect(await field(phone, '비밀번호')).toBeVisible();
     await expect(saved).toHaveCount(0);
     await phone.getByRole('button', { name: '닫기' }).click();
     await login.closed;
@@ -195,7 +302,7 @@ test('다른 호스트·포트·보내는 곳에는 저장값이 없고, 옮긴 
   );
   authenticator.touches.length = 0;
   const login = await requestAgain(stack, otherHost);
-  await phone.getByRole('button', { name: '주소 확인' }).click();
+  await tap(phone, '주소 확인');
   await useSaved(phone);
 
   await expect(phone.getByLabel('비밀번호')).toHaveValue('');
@@ -216,7 +323,8 @@ test('A 를 승인한 뒤 저장값이 있는 출처 B 로 넘어가면 누르�
 
   const login = await requestAgain(stack, new URL(`/hop/?to=${encodeURIComponent(new URL(b).origin)}`, a.url).href);
   await useSaved(phone);
-  await phone.getByRole('button', { name: '주소 확인' }).click();
+  await tap(phone, '주소 확인');
+  await drawn(phone, 'button', '저장된 계정으로 로그인');
   const press = phone.getByRole('button', { name: '저장된 계정으로 로그인' });
   await expect(press).toBeVisible();
   const toB = () => postsTo(stack, b).filter((path) => path === '/hop/next');
@@ -277,16 +385,75 @@ test('승인할 때 지문을 취소하면 직접 입력으로 이어진다', as
 
   const login = await requestAgain(stack, url);
   await useSaved(phone);
+  // 저장이 켜진 채 낸 값이라 다시 지문을 묻고, 취소하면 저장되지 않는다.
   await enter(phone, CREDENTIALS);
-  await submitted(stack, login.id);
+  await submitted(stack, login.id, NOT_SAVED);
 });
 
-test('저장할 때 지문을 취소해도 로그인은 되고 저장하지 않는다', async ({ stack, authenticator }) => {
+/** 패스키를 만들 수 없는 휴대폰 */
+const failPasskey = (phone: Page) =>
+  phone.evaluate(() => {
+    navigator.credentials.create = () => Promise.reject(new DOMException('', 'InvalidStateError'));
+  });
+
+/** 저장값의 쓰기만 실패하는 휴대폰 */
+const failWrite = (phone: Page) =>
+  phone.evaluate(() => {
+    const put = Reflect.get(IDBObjectStore.prototype, 'put');
+    IDBObjectStore.prototype.put = function (this: IDBObjectStore, ...args: Parameters<IDBObjectStore['put']>) {
+      if (this.name === 'sites') throw new DOMException('', 'QuotaExceededError');
+      return put.apply(this, args);
+    };
+  });
+
+for (const [name, broken] of [
+  ['패스키를 취소하면', undefined],
+  ['패스키가 실패하면', failPasskey],
+  ['쓰기가 실패하면', failWrite],
+] as const) {
+  test(`저장을 켜고 ${name} submitted 이고, 저장되지 않았다고 알린다`, async ({ stack, authenticator }) => {
+    await authenticator.verify(broken !== undefined);
+    const login = await request(stack, stack.address().url);
+    const phone = await confirm(stack);
+    await broken?.(phone);
+    const posted: string[] = [];
+    phone.on('request', (sent) => {
+      if (sent.method() === 'POST') posted.push(new URL(sent.url()).pathname.split('/').at(-1)!);
+    });
+
+    await enter(phone, CREDENTIALS);
+
+    await submitted(stack, login.id, NOT_SAVED);
+    expect(await savedOrigins(phone)).toEqual([]);
+    // 서버에는 저장 여부를 보내지 않는다.
+    expect(posted).toEqual(['answer']);
+    phone.removeAllListeners('request');
+  });
+}
+
+test('저장을 끄고 낸 값에는 알림이 없다', async ({ stack, authenticator }) => {
+  const login = await request(stack, stack.address().url);
+  const phone = await confirm(stack);
+  await phone.getByLabel('이 휴대폰에 저장').uncheck();
+  await enter(phone, CREDENTIALS);
+
+  await submitted(stack, login.id);
+  expect(await savedOrigins(phone)).toEqual([]);
+  expect(authenticator.touches).toEqual([]);
+});
+
+test('지문을 취소했어도 submitted 가 아닌 끝에는 알림이 없다', async ({ stack, authenticator }) => {
   await authenticator.verify(false);
+  const login = await request(stack, new URL('/b/', stack.address().url).href);
+  const phone = await confirm(stack);
+  await enter(phone, { username: MARK.username });
+  await enter(phone, { password: MARK.password });
+  await expect(phone.getByLabel('인증번호')).toBeVisible();
 
-  await save(stack, stack.address().url);
+  stack.server.expireRequests();
 
-  expect(await savedOrigins(stack.phone)).toEqual([]);
+  await expect(ended(stack, login.id)).resolves.toEqual({ id: login.id, status: 'expired' });
+  await expect(phone.getByRole('status')).toHaveText('만료');
 });
 
 /** 지문을 대고 비밀번호를 낸 뒤에 `submitted` 가 아닌 끝 */
@@ -446,7 +613,7 @@ test.describe('PRF 판정', () => {
 
   test('모두 지우면 판정도 없어져 저장 칸이 다시 보인다', async ({ stack, authenticator }) => {
     const { url } = stack.address();
-    await save(stack, url);
+    await save(stack, url, NOT_SAVED);
     const { phone } = stack;
     await openSettingsTab(phone);
     await expect(phone.getByRole('listitem')).toHaveText('저장된 사이트 없음');
@@ -461,6 +628,27 @@ test.describe('PRF 판정', () => {
     await expect(phone.getByLabel('이 휴대폰에 저장')).toBeChecked();
     expect(authenticator.touches).toEqual(['create']);
   });
+});
+
+test('낸 뒤에 설정에서 모두 지우면 저장하지 않고 알리지도 않는다', async ({ stack, authenticator }) => {
+  const restore = await shortenQuiet(stack);
+  const login = await request(stack, new URL('/b/', stack.address().url).href);
+  const phone = await confirm(stack);
+  await enter(phone, { username: MARK.username });
+  await enter(phone, { password: MARK.password });
+  await expect(phone.getByLabel('인증번호')).toBeVisible();
+
+  await openSettingsTab(phone);
+  const clear = phone.getByRole('button', { name: '모두 지우기' });
+  await clear.click();
+  await expect(clear).toBeHidden();
+  await phone.getByRole('button', { name: '대기' }).click();
+  await enter(phone, { code: MARK.code });
+
+  await submitted(stack, login.id);
+  expect(await storedOn(phone)).toMatchObject({ rows: [], passkey: undefined });
+  expect(authenticator.touches).toEqual(['create']);
+  await restore();
 });
 
 const NOTHING_SAVED = { rows: [], passkey: undefined };

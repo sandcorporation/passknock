@@ -87,20 +87,12 @@ export function askSaved(root: HTMLElement, bundle: RequestBundle): Promise<Save
   });
 }
 
-/**
- * 암호 관리자가 알아볼 이름·`autocomplete` 를 빼고, 키보드가 값을 배우지 않게 한다.
- * 비밀번호는 글자를 가릴 수 있는 브라우저에서만 글자 칸이 된다.
- */
-function hideFromManagers(input: HTMLInputElement, kind: FieldKind): void {
+/** 암호 관리자가 알아볼 이름·`autocomplete` 를 빼고, 키보드가 값을 배우지 않게 한다. */
+function hideFromManagers(input: HTMLInputElement): void {
   input.removeAttribute('name');
   input.setAttribute('autocomplete', 'off');
   input.setAttribute('autocorrect', 'off');
   input.spellcheck = false;
-  if (kind === 'password' && CSS.supports('-webkit-text-security', 'disc')) {
-    // 가린 다음에 글자 칸으로 바꾼다.
-    input.style.setProperty('-webkit-text-security', 'disc');
-    input.type = 'text';
-  }
 }
 
 /** 서명을 확인한 묶음을 보이고, 입력이 제출되면 값을 준다. 화면의 값은 바로 지운다. */
@@ -121,10 +113,13 @@ export function askValues(
     const { label, type, autocomplete } = FIELDS[kind];
     const hidden = hide && kind !== 'code';
     const input = element('input');
-    Object.assign(input, { name: kind, id: hidden ? `field-${index}` : kind, type, required: true });
+    // WebKit 은 한 번이라도 `password` 였던 칸의 암호를 저장하자고 묻는다. 가릴 수 있으면 가린 글자 칸으로 처음부터 만든다.
+    const masked = hidden && kind === 'password' && CSS.supports('-webkit-text-security', 'disc');
+    if (masked) input.style.setProperty('-webkit-text-security', 'disc');
+    Object.assign(input, { name: kind, id: hidden ? `field-${index}` : kind, type: masked ? 'text' : type, required: true });
     input.setAttribute('autocomplete', autocomplete);
     input.setAttribute('autocapitalize', 'none');
-    if (hidden) hideFromManagers(input, kind);
+    if (hidden) hideFromManagers(input);
     const caption = element('label', label);
     caption.htmlFor = input.id;
     form.append(caption, input);
