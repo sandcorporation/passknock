@@ -157,6 +157,24 @@ internal static class Win32
         PostMessage(target, 0x0050, IntPtr.Zero, LoadKeyboardLayout("00000412", 1));
     }
 
+    [DllImport("imm32.dll")] private static extern bool ImmIsIME(IntPtr layout);
+    [DllImport("imm32.dll")] private static extern IntPtr ImmGetDefaultIMEWnd(IntPtr hwnd);
+    [DllImport("user32.dll", EntryPoint = "SendMessageTimeoutW")]
+    private static extern IntPtr SendControl(IntPtr hwnd, uint message, IntPtr wParam, IntPtr lParam,
+        uint flags, uint timeout, out IntPtr result);
+
+    /// <summary>창의 입력기에 열림과 한글 변환 상태를 직접 켠다. 돌려주는 글은 증거로 남긴다.</summary>
+    public static string ForceHangul(IntPtr window)
+    {
+        var layout = GetKeyboardLayout(GetWindowThreadProcessId(window, out _));
+        var ime = ImmGetDefaultIMEWnd(window);
+        if (ime == IntPtr.Zero) return $"ImmIsIME={ImmIsIME(layout)}, 입력기 창 없음";
+        SendControl(ime, 0x0283, new IntPtr(0x0006), new IntPtr(1), 0x0002, 1000, out _);
+        SendControl(ime, 0x0283, new IntPtr(0x0002), new IntPtr(1), 0x0002, 1000, out _);
+        SendControl(ime, 0x0283, new IntPtr(0x0001), IntPtr.Zero, 0x0002, 1000, out var mode);
+        return $"ImmIsIME={ImmIsIME(layout)}, 변환 모드=0x{mode.ToInt64():X}";
+    }
+
     public static void Chord(ushort modifier, ushort vk) =>
         Send(new[] { Key(modifier, 0, 0), Key(vk, 0, 0), Key(vk, 0, KeyUp), Key(modifier, 0, KeyUp) });
 

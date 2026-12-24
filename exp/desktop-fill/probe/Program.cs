@@ -60,6 +60,7 @@ internal static class Program
     private static string root = "";
     private static string output = "";
     private static TestApp cover = null!;
+    private static string appsExe = "";
 
     [STAThread]
     private static int Main(string[] args)
@@ -93,6 +94,7 @@ internal static class Program
         var changed = Win32.SetForegroundLockTimeout(200000);
         environment.Add($"전경 잠금 시간: 러너 값 {before}ms → 시험 값 {Win32.ForegroundLockTimeout()}ms (설정 {changed})");
 
+        appsExe = apps;
         using var coverApp = new TestApp(new AppSpec("cover", apps, new[] { "cover" }), root);
         if (!coverApp.WaitReady(30000)) throw new InvalidOperationException("가림 창이 뜨지 않음 " + coverApp.Errors);
         cover = coverApp;
@@ -121,6 +123,10 @@ internal static class Program
         Measure(electron, environment, Hangul);
         Measure(webview, environment, Hangul);
 
+        // 한 번씩 빠지는 입력을 보려고 방법 B 를 더 돌린다.
+        Measure(electron, environment, Repeat);
+        Measure(webview, environment, Repeat);
+
         var controls = Trials.Any(t => t.App is "WinForms" or "WPF" && t.Method != "빈 제출" && t.Outcome == Outcome.Ok);
         var targetsRan = new[] { "Electron", "WebView2" }.All(name =>
             Trials.Any(t => t.App == name && t.Outcome is Outcome.Ok or Outcome.App));
@@ -133,13 +139,14 @@ internal static class Program
         Trials.Count(t => t.App == app && t.Method == method && t.Outcome == Outcome.Ok);
 
     private const string Hangul = "B(한글 상태)";
+    private const string Repeat = "B(더 10번)";
 
     private static void Measure(AppSpec spec, List<string> environment, string? only = null)
     {
         var runs = new List<(string Method, int Rep)>();
         if (only == null) runs.Add(("빈 제출", 1));
         foreach (var method in only == null ? new[] { "A", "B" } : new[] { only })
-            for (var rep = 1; rep <= Reps; rep++)
+            for (var rep = 1; rep <= (method == Repeat ? 10 : Reps); rep++)
                 runs.Add((method, rep));
 
         var launchFailures = 0;
@@ -201,7 +208,8 @@ internal static class Program
         {
             // 사용자가 다른 창에서 막 글자를 친 상태를 만든다.
             var typed = (int?)cover.Last("live")?["id"] ?? 0;
-            Win32.Type("x");
+            using (var typing = Process.Start(new ProcessStartInfo(appsExe, "type") { UseShellExecute = false })!)
+                typing.WaitForExit(5000);
             if (!cover.WaitLive("id", typed + 1, 2000))
             {
                 trial.Fail(Outcome.Runner, "가림 창에 글자가 안 들어감");
@@ -229,7 +237,7 @@ internal static class Program
 
         if (trial.Method == "A") SetValues(app, trial, fields, id, password);
         else if (trial.Method == Hangul && !SwitchToHangul(app, trial, fields)) { Screenshot(trial); return; }
-        if (trial.Method is "B" or Hangul && !TypeValues(app, trial, fields, id, password)) { Screenshot(trial); return; }
+        if (trial.Method is "B" or Hangul or Repeat && !TypeValues(app, trial, fields, id, password)) { Screenshot(trial); return; }
 
         if (password.Length > 0) trial.ReadBack = Uia.ReadBack(fields.Password, password);
         if (trial.Method == "A") CheckFront(app, trial, "되읽기");
@@ -301,6 +309,8 @@ internal static class Program
         }
         if (Probe()) return true;
         Win32.Press(0x15); // 한/영
+        if (Probe()) return true;
+        trial.Notes.Add(Win32.ForceHangul(app.Window));
         if (Probe()) return true;
         trial.Fail(Outcome.Runner, "한글 상태를 만들지 못함");
         return false;
@@ -386,6 +396,9 @@ internal static class Program
         var state = (Id: Compare("state", "id", id), Pw: Compare("state", "pw", password));
         var dom = (Id: Compare("dom", "id", id), Pw: Compare("dom", "pw", password));
         if (state is ("일치", "일치")) trial.Outcome = Outcome.Ok;
+        else if (received["keys"] is { } keys)
+            trial.Fail(Outcome.App, $"받은 값이 다름: 상태 id={state.Id} pw={state.Pw}, DOM id={dom.Id} pw={dom.Pw}, "
+                + $"화면이 받은 keydown id={keys["id"]}/{id.Length} pw={keys["pw"]}/{password.Length} 그 밖={keys["other"]}");
         else trial.Fail(Outcome.App, $"받은 값이 다름: 상태 id={state.Id} pw={state.Pw}, DOM id={dom.Id} pw={dom.Pw}");
     }
 

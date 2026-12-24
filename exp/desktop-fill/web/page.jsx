@@ -13,6 +13,18 @@ function Login() {
   const [password, setPassword] = useState('');
   const idRef = useRef(null);
   const passwordRef = useRef(null);
+  // 화면이 실제로 받은 keydown 수. 값이 비었을 때 키가 어디로 갔는지 가른다.
+  const keys = useRef({ id: 0, pw: 0, other: 0 });
+
+  useEffect(() => {
+    const count = (event) => {
+      if (event.target === idRef.current) keys.current.id += 1;
+      else if (event.target === passwordRef.current) keys.current.pw += 1;
+      else keys.current.other += 1;
+    };
+    document.addEventListener('keydown', count, true);
+    return () => document.removeEventListener('keydown', count, true);
+  }, []);
 
   useEffect(() => {
     report({ type: 'ready', react: version, userAgent: navigator.userAgent });
@@ -28,6 +40,7 @@ function Login() {
       type: 'submit',
       state: { id, pw: password },
       dom: { id: idRef.current.value, pw: passwordRef.current.value },
+      keys: keys.current,
     });
   };
 

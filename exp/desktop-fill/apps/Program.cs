@@ -1,4 +1,4 @@
-// 시험용 로그인 창: winforms | wpf | webview2 | cover(다른 앞 창)
+// 시험용 로그인 창: winforms | wpf | webview2 | cover(다른 앞 창) | type(글자 하나 치기)
 using System;
 using System.Collections.Generic;
 using System.IO;
@@ -37,6 +37,8 @@ internal static class Program
             case "wpf": new Wpf.Application().Run(WpfWindow()); break;
             case "webview2": Forms.Application.Run(WebView()); break;
             case "cover": Forms.Application.Run(Cover()); break;
+            // 앞 창에 글자 하나를 친다. 도구가 직접 치면 도구가 전경 권한을 얻어 실제 조건과 달라진다.
+            case "type": Forms.SendKeys.SendWait("x"); break;
             default: throw new ArgumentException(args[0]);
         }
     }
