@@ -38,6 +38,8 @@ const logins = createLogins({
   send: (message) => connection?.send(message),
   deviceKey: () => deviceKey,
   pinnedPublicKey: phonePublicKey,
+  // 짝짓기의 서버 주소와 같은 개발 설정 하나다. 켠 적이 없으면 꺼져 있다.
+  allowLocalhost: async () => (await chrome.storage.local.get('developer')).developer === true,
   now: () => Date.now(),
   after,
 });

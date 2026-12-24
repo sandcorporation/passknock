@@ -2,13 +2,9 @@
 import { randomUUID } from 'node:crypto';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { handleFlows, MARK, page, WELCOME, type FlowState, type Visit } from './flows.ts';
 
-export const MARK = { username: 'PKMARK-USER-7f3a', password: 'PKMARK-PASS-9c1e' };
-
-const page = (body: string) =>
-  `<!doctype html><meta charset="utf-8"><title>시험 사이트</title>
-<style>body{font:14px system-ui;margin:40px}input,button{display:block;margin:8px 0;padding:6px}</style>
-${body}`;
+export { MARK };
 
 const LOGIN = page(`<h1>로그인</h1>
 <form method="post" action="/a/login">
@@ -17,7 +13,9 @@ const LOGIN = page(`<h1>로그인</h1>
 <button type="submit">로그인</button>
 </form>`);
 
-async function handle(sessions: Set<string>, req: IncomingMessage, res: ServerResponse): Promise<void> {
+async function handle(state: FlowState, req: IncomingMessage, res: ServerResponse): Promise<void> {
+  if (await handleFlows(state, req, res)) return;
+  const { sessions } = state;
   const session = /(?:^|; )sa=([^;]+)/.exec(req.headers.cookie ?? '')?.[1];
   if (req.method === 'POST' && req.url === '/a/login') {
     let body = '';
@@ -38,22 +36,25 @@ async function handle(sessions: Set<string>, req: IncomingMessage, res: ServerRe
   }
   res
     .writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' })
-    .end(session && sessions.has(session) ? page('<h1>로그인됨</h1>') : LOGIN);
+    .end(session && sessions.has(session) ? WELCOME : LOGIN);
 }
 
 export interface Site {
   /** 호스트만 다른 주소. 크롬은 `*.localhost` 를 루프백으로 푼다. */
   origin(host: string): string;
+  /** 사이트가 받은 POST. 값은 담지 않는다. */
+  posts: Visit[];
   close(): Promise<void>;
 }
 
 export async function startSite(): Promise<Site> {
-  const sessions = new Set<string>();
+  const state: FlowState = { sessions: new Set(), posts: [] };
   const server = createServer((req, res) => {
-    handle(sessions, req, res).catch(() => res.destroy());
+    handle(state, req, res).catch(() => res.destroy());
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   return {
+    posts: state.posts,
     origin: (host) => new URL(`http://${host}:${(server.address() as AddressInfo).port}`).origin,
     close: () =>
       new Promise((resolve) => {

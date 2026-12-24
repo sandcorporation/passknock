@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { authenticateAgent, authenticateApiCall, authenticateSocket, createAgentToken } from '../src/auth.ts';
 import { HISTORY_LIMIT } from '../src/db.ts';
 import { REQUEST_TTL_MS } from '../src/requests.ts';
-import { device, PUBLIC_URL, startApp, type TestDevice } from './harness.ts';
+import { device, PUBLIC_URL, screenPath, startApp, type TestDevice } from './harness.ts';
 
 type Server = Awaited<ReturnType<typeof startApp>>;
 
@@ -122,7 +122,7 @@ describe('휴대폰 API', () => {
   it('답은 한 번만 받아 확장에 그대로 넘긴다', async () => {
     const { link, request } = await signedLogin();
     const sealed = await sealAnswer(request.bundle, { password: 'x' }, phone);
-    const path = `/api/requests/${request.bundle.requestId}/answer`;
+    const path = screenPath(request.bundle);
 
     expect((await call(phone, 'POST', path, JSON.stringify(sealed))).status).toBe(204);
     expect((await call(phone, 'POST', path, JSON.stringify(sealed))).status).toBe(409);
@@ -148,7 +148,7 @@ describe('요청 수명', () => {
     time.advance(REQUEST_TTL_MS);
     await expect(waiting).resolves.toMatchObject({ status: 'expired' });
     const sealed = await sealAnswer(request.bundle, { password: 'x' }, phone);
-    const path = `/api/requests/${login.id}/answer`;
+    const path = screenPath(request.bundle);
     expect((await call(phone, 'POST', path, JSON.stringify(sealed))).status).toBe(404);
   });
 
@@ -191,7 +191,7 @@ async function secondPhone() {
 
 async function answerFrom(signer: TestDevice, bundle: RequestBundle) {
   const sealed = await sealAnswer(bundle, { password: 'x' }, signer);
-  const path = `/api/requests/${bundle.requestId}/answer`;
+  const path = screenPath(bundle);
   return (await call(signer, 'POST', path, JSON.stringify(sealed))).status;
 }
 
@@ -343,7 +343,7 @@ describe('기기 관리', () => {
     const other = await secondPhone();
     const { request: signed } = await signedLogin();
     const sealed = await sealAnswer(signed.bundle, { password: 'x' }, other);
-    const path = `/api/requests/${signed.bundle.requestId}/answer`;
+    const path = screenPath(signed.bundle);
     expect((await call(phone, 'POST', path, JSON.stringify(sealed))).status).toBe(400);
   });
 });

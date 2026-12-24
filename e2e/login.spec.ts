@@ -33,7 +33,7 @@ test('request_login 에서 휴대폰 입력을 거쳐 AI 탭이 로그인되고,
   await expect(phone.getByLabel('비밀번호')).toHaveCount(0);
   await phone.getByRole('button', { name: '주소 확인' }).click();
 
-  const answering = phone.waitForRequest((sent) => sent.url().endsWith('/answer'));
+  const answering = phone.waitForRequest((sent) => new URL(sent.url()).pathname.endsWith('/answer'));
   await fill(phone);
   const { ciphertext } = (await answering).postDataJSON() as { ciphertext: string };
 

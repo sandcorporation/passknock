@@ -22,6 +22,9 @@ const REVOKED = { isError: true, content: [{ type: 'text' as const, text: 'revok
 
 const OUTCOME =
   '"submitted" does not mean the login succeeded: reload your own tab and check. ' +
+  '"needs_code" means the user is still entering values on the phone: call wait_login again. ' +
+  '"rejected" means the site asked for the same id or password again. ' +
+  '"unsupported" reasons: no_fields, no_button, iframe, captcha, passkey, insecure_address (not https, or an IP address). ' +
   'reason: cooldown (the user declined this host recently), closed (the user dismissed it, maybe after signing in on the PC), ' +
   'busy (another request is open), rate_limited, cancelled.';
 

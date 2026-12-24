@@ -1,10 +1,22 @@
-import type { FieldKind, FieldValues, RequestBundle } from '@passknock/protocol';
+import type { FieldKind, FieldValues, LoginStatus, RequestBundle } from '@passknock/protocol';
 import { registrableDomain } from '@passknock/protocol/domain';
 
 const FIELDS: Record<FieldKind, { label: string; type: string; autocomplete: string }> = {
   username: { label: '아이디', type: 'text', autocomplete: 'username' },
   password: { label: '비밀번호', type: 'password', autocomplete: 'current-password' },
   code: { label: '인증번호', type: 'text', autocomplete: 'one-time-code' },
+};
+
+export const STATUS: Record<LoginStatus, string> = {
+  pending: '대기',
+  needs_code: '인증번호 대기',
+  submitted: '제출',
+  rejected: '사이트가 거절',
+  denied: '거절',
+  expired: '만료',
+  unsupported: '지원 안 함',
+  pc_offline: 'PC 꺼짐',
+  failed: '실패',
 };
 
 export type Choice = { kind: 'deny' } | { kind: 'close' };
@@ -35,8 +47,8 @@ function address(bundle: RequestBundle): HTMLElement[] {
   return shown;
 }
 
-/** 처음 보는 호스트는 입력칸을 열기 전에 주소를 확인한다. */
-export function askConfirmation(root: HTMLElement, bundle: RequestBundle): Promise<Confirmation> {
+/** 처음 보는 호스트와 바뀐 등록 도메인은 입력칸을 열기 전에 주소를 확인한다. */
+export function askConfirmation(root: HTMLElement, bundle: RequestBundle, moved: boolean): Promise<Confirmation> {
   return new Promise((resolve) => {
     const settle = (kind: Confirmation['kind']) => () => {
       root.replaceChildren();
@@ -46,7 +58,7 @@ export function askConfirmation(root: HTMLElement, bundle: RequestBundle): Promi
     confirm.className = '';
     root.replaceChildren(
       ...address(bundle),
-      element('p', '처음 보는 사이트'),
+      element('p', moved ? '주소가 바뀜' : '처음 보는 사이트'),
       confirm,
       button('거절', settle('deny')),
       button('닫기', settle('close')),

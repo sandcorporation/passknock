@@ -17,9 +17,13 @@ export const isFinal = (status: LoginStatus): boolean => status !== 'pending' &&
 
 /** 까닭은 정해 둔 부호만 쓴다. 페이지의 글이나 입력값이 섞일 길이 없다. */
 export const StatusReason = z.enum([
-  // unsupported
+  // unsupported: 칸이나 단추 없음, 다른 출처의 iframe, 캡차, 패스키, https 가 아니거나 IP 인 주소
   'no_fields',
   'no_button',
+  'iframe',
+  'captcha',
+  'passkey',
+  'insecure_address',
   // failed: 에이전트가 취소, 다른 요청이 열려 있음, 시간당 한도
   'cancelled',
   'busy',

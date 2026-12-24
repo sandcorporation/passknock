@@ -1,9 +1,10 @@
 // 요청의 수명과 제한. MCP 도구, 휴대폰 API, 확장 소켓에서 본다.
-import { sealAnswer } from '@passknock/protocol';
+import { sealAnswer, type SignedRequest } from '@passknock/protocol';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { WAIT_MS } from '../src/mcp.ts';
+import { LONG_POLL_MS } from '../src/phone-api.ts';
 import { COOLDOWN_MS, HOURLY_LIMIT, RECONNECT_GRACE_MS, REQUEST_TTL_MS, RETAIN_MS } from '../src/requests.ts';
-import { startApp } from './harness.ts';
+import { screenPath, startApp } from './harness.ts';
 
 const URL_ = 'https://login.example.com/';
 
@@ -15,8 +16,11 @@ beforeEach(async () => {
 
 afterEach(() => server.close());
 
-const act = (id: string, verb: string, body = '') =>
-  server.call(server.phone, 'POST', `/api/requests/${id}/${verb}`, body);
+/** 답과 주소 확인은 본 화면을, 거절과 닫기는 요청 id 만 있으면 된다. */
+const act = (target: string | SignedRequest, verb: string, body = '') => {
+  const path = typeof target === 'string' ? `/api/requests/${target}/${verb}` : screenPath(target.bundle, verb);
+  return server.call(server.phone, 'POST', path, body);
+};
 
 async function pendingList() {
   const response = await server.call(server.phone, 'GET', '/api/requests');
@@ -44,10 +48,11 @@ describe('확장이 없을 때', () => {
 });
 
 describe('끝내기', () => {
-  async function expectGone(id: string, link: Awaited<ReturnType<typeof server.connect>>, sealed: string) {
+  async function expectGone(request: SignedRequest, link: Awaited<ReturnType<typeof server.connect>>, sealed: string) {
+    const id = request.bundle.requestId;
     await expect(link.next()).resolves.toEqual({ v: 1, type: 'login.cancel', requestId: id });
     expect((await pendingList()).requests).toEqual([]);
-    expect((await act(id, 'answer', sealed)).status).toBe(404);
+    expect((await act(request, 'answer', sealed)).status).toBe(404);
     await link.heard();
     expect(link.inbox).toEqual([]);
   }
@@ -61,7 +66,7 @@ describe('끝내기', () => {
       status: 'failed',
       reason: 'cancelled',
     });
-    await expectGone(login.id, link, sealed);
+    await expectGone(request, link, sealed);
   });
 
   it('휴대폰의 거절은 denied 이다', async () => {
@@ -69,7 +74,7 @@ describe('끝내기', () => {
     const sealed = JSON.stringify(await sealAnswer(request.bundle, { password: 'x' }, server.phone));
     expect((await act(login.id, 'deny')).status).toBe(204);
     expect(server.app.requests.get('agent', login.id)).toEqual({ id: login.id, status: 'denied' });
-    await expectGone(login.id, link, sealed);
+    await expectGone(request, link, sealed);
   });
 
   it('휴대폰의 닫기는 denied/closed 이고 쉬지 않는다', async () => {
@@ -77,7 +82,7 @@ describe('끝내기', () => {
     const sealed = JSON.stringify(await sealAnswer(request.bundle, { password: 'x' }, server.phone));
     expect((await act(login.id, 'close')).status).toBe(204);
     expect(server.app.requests.get('agent', login.id)).toMatchObject({ status: 'denied', reason: 'closed' });
-    await expectGone(login.id, link, sealed);
+    await expectGone(request, link, sealed);
     expect(server.app.requests.create('agent', URL_).status).toBe('pending');
   });
 
@@ -86,7 +91,7 @@ describe('끝내기', () => {
     const sealed = JSON.stringify(await sealAnswer(request.bundle, { password: 'x' }, server.phone));
     await server.live(link, REQUEST_TTL_MS);
     expect(server.app.requests.get('agent', login.id)).toMatchObject({ status: 'expired' });
-    await expectGone(login.id, link, sealed);
+    await expectGone(request, link, sealed);
   });
 
   it('확장의 submitted 와 unsupported 를 wait_login 이 준다', async () => {
@@ -180,12 +185,162 @@ describe('제한', () => {
 
 describe('처음 보는 호스트', () => {
   it('휴대폰이 확인하면 호스트만 기억한다', async () => {
-    const { login } = await server.signedLogin();
+    const { request } = await server.signedLogin();
     expect((await pendingList()).knownHosts).toEqual([]);
-    expect((await act(login.id, 'confirm')).status).toBe(204);
+    expect((await act(request, 'confirm')).status).toBe(204);
     expect((await pendingList()).knownHosts).toEqual(['login.example.com']);
     expect((await act('nope', 'confirm')).status).toBe(404);
   });
+});
+
+describe('여러 화면', () => {
+  type Link = Awaited<ReturnType<typeof server.connect>>;
+
+  /** 답을 넘기고 확장이 다음 화면을 올린 상태 */
+  async function advance(link: Link, request: SignedRequest, origin = 'https://login.example.com') {
+    const sealed = JSON.stringify(await sealAnswer(request.bundle, { password: 'x' }, server.phone));
+    expect((await act(request, 'answer', sealed)).status).toBe(204);
+    await expect(link.next()).resolves.toMatchObject({ type: 'login.answer' });
+    const next = await server.raise(link, request.bundle.requestId, request.bundle.expiresAt, origin);
+    await link.heard();
+    return { next, sealed };
+  }
+
+  async function update(request: SignedRequest, wait = '') {
+    const path = `/api/requests/${request.bundle.requestId}?screen=${request.bundle.ephemeralKey}${wait}`;
+    return server.call(server.phone, 'GET', path);
+  }
+
+  it('다음 화면은 needs_code 이고, wait_login 은 그 뒤의 변화를 기다린다', async () => {
+    const agent = await server.agent();
+    const { link, login, request } = await server.signedLogin(agent.id);
+    await advance(link, request);
+    await expect(agent.login('wait_login', { id: login.id })).resolves.toEqual({ id: login.id, status: 'needs_code' });
+
+    const waiting = agent.login('wait_login', { id: login.id });
+    await server.time.scheduled(WAIT_MS);
+    link.send({ v: 1, type: 'login.status', requestId: login.id, status: 'submitted' });
+    await expect(waiting).resolves.toEqual({ id: login.id, status: 'submitted' });
+    // 끝난 상태는 다시 물어도 바로 답한다.
+    await expect(agent.login('wait_login', { id: login.id })).resolves.toEqual({ id: login.id, status: 'submitted' });
+  });
+
+  it('같은 상태가 이어지면 50초 뒤에야 돌려준다', async () => {
+    const agent = await server.agent();
+    const { link, login, request } = await server.signedLogin(agent.id);
+    const { next } = await advance(link, request);
+    await agent.login('wait_login', { id: login.id });
+    const waiting = agent.login('wait_login', { id: login.id });
+    await server.time.scheduled(WAIT_MS);
+    await advance(link, next); // 화면은 바뀌어도 상태는 같다
+    server.time.advance(WAIT_MS);
+    await expect(waiting).resolves.toEqual({ id: login.id, status: 'needs_code' });
+  });
+
+  it('앞 화면의 답과 주소 확인은 다음 화면에 넘기지 않는다', async () => {
+    const { link, request } = await server.signedLogin();
+    const { next, sealed } = await advance(link, request);
+    expect((await act(request, 'answer', sealed)).status).toBe(409);
+    expect((await act(request, 'confirm')).status).toBe(404);
+    await link.heard();
+    expect(link.inbox).toEqual([]);
+    expect((await pendingList()).requests).toEqual([next]);
+  });
+
+  it('등록 도메인이 바뀌면 확인한 호스트여도 주소를 다시 확인하기 전에는 답을 받지 않는다', async () => {
+    server.db.confirmHost('id.example.net', server.time.clock.now());
+    const { link, request } = await server.signedLogin();
+    const { next } = await advance(link, request, 'https://id.example.net');
+    expect(await pendingList()).toMatchObject({ knownHosts: [], moved: [request.bundle.requestId] });
+    await expect((await update(request)).json()).resolves.toMatchObject({ next: { known: false, moved: true } });
+
+    const sealed = JSON.stringify(await sealAnswer(next.bundle, { password: 'x' }, server.phone));
+    expect((await act(next, 'answer', sealed)).status).toBe(409);
+    await link.heard();
+    expect(link.inbox).toEqual([]);
+
+    expect((await act(next, 'confirm')).status).toBe(204);
+    expect(await pendingList()).toMatchObject({ knownHosts: ['id.example.net'], moved: [] });
+    expect((await act(next, 'answer', sealed)).status).toBe(204);
+  });
+
+  it('같은 등록 도메인의 다른 호스트는 다시 확인하지 않는다', async () => {
+    server.db.confirmHost('auth.example.com', server.time.clock.now());
+    const { link, request } = await server.signedLogin();
+    await advance(link, request, 'https://auth.example.com');
+    expect(await pendingList()).toMatchObject({ knownHosts: ['auth.example.com'], moved: [] });
+  });
+
+  it('바뀐 등록 도메인은 시간당 셈에 들어 한도를 넘으면 묻지 않는다', async () => {
+    const link = await server.connect();
+    for (let i = 0; i < HOURLY_LIMIT - 1; i++) {
+      server.app.requests.cancel('agent', server.app.requests.create('agent', URL_).id);
+      await link.next(); // open
+      await link.next(); // cancel
+    }
+    const { login, request } = await server.signedLogin('agent', link);
+    await advance(link, request, 'https://id.example.net').catch(() => {});
+    expect(server.app.requests.get('agent', login.id)).toMatchObject({ status: 'failed', reason: 'rate_limited' });
+    expect((await pendingList()).requests).toEqual([]);
+  });
+
+  it('바뀐 호스트가 쉬는 중이면 묻지 않고 탭을 닫게 한다', async () => {
+    const first = await server.signedLogin();
+    const elsewhere = server.app.requests.create('agent', URL_); // busy 라 확장에 가지 않는다
+    expect(elsewhere.status).toBe('failed');
+    await act(first.login.id, 'deny');
+    await first.link.next(); // cancel
+
+    const { id } = server.app.requests.create('agent', 'https://portal.example.net/');
+    const open = await first.link.next();
+    if (open.type !== 'login.open') throw new Error('open');
+    const request = await server.raise(first.link, id, open.expiresAt, 'https://portal.example.net');
+    await first.link.heard();
+    await advance(first.link, request).catch(() => {});
+    expect(server.app.requests.get('agent', id)).toMatchObject({ status: 'denied', reason: 'cooldown' });
+  });
+
+  it('휴대폰이 기다리면 다음 화면이 올 때 준다', async () => {
+    const { link, request } = await server.signedLogin();
+    const waiting = update(request, '&wait=1');
+    await server.time.scheduled(LONG_POLL_MS);
+    const { next } = await advance(link, request);
+    await expect((await waiting).json()).resolves.toEqual({
+      v: 1,
+      status: 'needs_code',
+      next: { request: next, known: false, moved: false },
+    });
+  });
+
+  it('휴대폰이 기다리는 요청이 다른 곳에서 끝나면 바로 끝 상태를 준다', async () => {
+    const { login, request } = await server.signedLogin();
+    const waiting = update(request, '&wait=1');
+    await server.time.scheduled(LONG_POLL_MS);
+    server.app.requests.cancel('agent', login.id);
+    await expect((await waiting).json()).resolves.toEqual({ v: 1, status: 'failed' });
+  });
+
+  it('모르는 요청과 서명 없는 조회는 거절한다', async () => {
+    const { login } = await server.signedLogin();
+    expect((await server.call(server.phone, 'GET', '/api/requests/nope?screen=x')).status).toBe(404);
+    expect((await fetch(`http://${server.base}/api/requests/${login.id}?screen=x`)).status).toBe(401);
+  });
+});
+
+describe('주소', () => {
+  it.each(['http://login.example.com/', 'https://192.0.2.1/', 'https://[2001:db8::1]/'])(
+    '%s 는 아무에게도 보내지 않고 unsupported 다',
+    async (url) => {
+      const link = await server.connect();
+      const agent = await server.agent();
+      await expect(agent.login('request_login', { url })).resolves.toMatchObject({
+        status: 'unsupported',
+        reason: 'insecure_address',
+      });
+      await link.heard();
+      expect(link.inbox).toEqual([]);
+    },
+  );
 });
 
 describe('확장 연결이 끊길 때', () => {
@@ -193,24 +348,24 @@ describe('확장 연결이 끊길 때', () => {
     const { link, login, request } = await server.signedLogin();
     const sealed = JSON.stringify(await sealAnswer(request.bundle, { password: 'x' }, server.phone));
     await server.disconnect(link);
-    expect((await act(login.id, 'answer', sealed)).status).toBe(410);
+    expect((await act(request, 'answer', sealed)).status).toBe(410);
 
     const back = await server.connect([login.id]);
     await back.heard();
     expect(back.inbox).toEqual([]); // 암호문이 따라오지 않는다
     server.time.advance(RECONNECT_GRACE_MS - 20_000);
     expect(server.app.requests.get('agent', login.id)).toMatchObject({ status: 'pending' });
-    expect((await act(login.id, 'answer', sealed)).status).toBe(204);
+    expect((await act(request, 'answer', sealed)).status).toBe(204);
   });
 
   it('답을 넘긴 뒤 확장이 요청을 다시 올리면 답을 다시 받는다', async () => {
-    const { link, login, request } = await server.signedLogin();
+    const { link, request } = await server.signedLogin();
     const sealed = JSON.stringify(await sealAnswer(request.bundle, { password: 'x' }, server.phone));
-    expect((await act(login.id, 'answer', sealed)).status).toBe(204);
+    expect((await act(request, 'answer', sealed)).status).toBe(204);
     await link.next();
     link.send({ v: 1, type: 'login.request', request });
     await link.heard();
-    expect((await act(login.id, 'answer', sealed)).status).toBe(204);
+    expect((await act(request, 'answer', sealed)).status).toBe(204);
   });
 
   it('키를 잃고 돌아오면 바로 failed 다', async () => {

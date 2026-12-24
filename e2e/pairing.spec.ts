@@ -103,8 +103,10 @@ test('서버가 몰래 넣은 휴대폰의 답은 확장이 거절하고 알린�
 
   const id = await request(stack);
   const { requests } = PendingRequests.parse(await (await call('GET', '/api/requests?wait=1')).json());
-  const sealed = await sealAnswer(requests[0]!.bundle, { username: 'u', password: 'p' }, intruder);
-  const answered = await call('POST', `/api/requests/${id}/answer`, JSON.stringify(sealed));
+  const { bundle } = requests[0]!;
+  const sealed = await sealAnswer(bundle, { username: 'u', password: 'p' }, intruder);
+  const path = `/api/requests/${id}/answer?screen=${bundle.ephemeralKey}`;
+  const answered = await call('POST', path, JSON.stringify(sealed));
   expect(answered.status).toBe(204);
 
   await expect(statusOf(stack, id)).resolves.toBe('failed');

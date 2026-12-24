@@ -6,24 +6,11 @@ import {
   History,
   PROTOCOL_VERSION,
   TokenList,
-  type LoginStatus,
   type TokenRequest,
 } from '@passknock/protocol';
 import type { DeviceKey } from '@passknock/protocol/keystore';
-import { element } from './form.ts';
+import { element, STATUS } from './form.ts';
 import { isOn, sendTest, serverKey, turnOff, turnOn, unavailable } from './push.ts';
-
-const STATUS: Record<LoginStatus, string> = {
-  pending: '대기',
-  needs_code: '인증번호 대기',
-  submitted: '제출',
-  rejected: '사이트가 거절',
-  denied: '거절',
-  expired: '만료',
-  unsupported: '지원 안 함',
-  pc_offline: 'PC 꺼짐',
-  failed: '실패',
-};
 
 interface Screen {
   key: DeviceKey;

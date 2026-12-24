@@ -1,6 +1,8 @@
 import {
   deviceCall,
+  isFinal,
   PendingRequests,
+  RequestUpdate,
   sealAnswer,
   verifyRequest,
   type DeviceCall,
@@ -9,7 +11,7 @@ import {
 } from '@passknock/protocol';
 import { loadOrCreateDeviceKey, pinnedPublicKey, syncPins, type DeviceKey } from '@passknock/protocol/keystore';
 import { enroll } from './enroll.ts';
-import { askConfirmation, askValues, type Choice } from './form.ts';
+import { askConfirmation, askValues, STATUS, type Choice } from './form.ts';
 import { tabBar } from './manage.ts';
 import { watchPairings } from './pairing.ts';
 import { resync } from './push.ts';
@@ -33,36 +35,110 @@ async function verified(request: SignedRequest, key: DeviceKey, call: DeviceCall
   return verifyRequest(request, extensionKey, Date.now()).catch(() => undefined);
 }
 
+/** 답과 주소 확인은 본 화면의 임시 키를 함께 보낸다. 그 사이 화면이 바뀌었으면 서버가 받지 않는다. */
+function pathOf(bundle: RequestBundle, verb = ''): string {
+  return `/api/requests/${encodeURIComponent(bundle.requestId)}${verb}?screen=${encodeURIComponent(bundle.ephemeralKey)}`;
+}
+
 function post(call: DeviceCall, bundle: RequestBundle, verb: string, body = ''): Promise<Response> {
-  return call('POST', `/api/requests/${encodeURIComponent(bundle.requestId)}/${verb}`, body);
+  return call('POST', pathOf(bundle, `/${verb}`), body);
+}
+
+/** 휴대폰에 보일 화면 하나 */
+interface Screen {
+  request: SignedRequest;
+  /** 확인한 적이 있는 호스트 */
+  known: boolean;
+  /** 이어 입력하다가 등록 도메인이 바뀌었다 */
+  moved: boolean;
 }
 
 const DONE: Record<Choice['kind'], string> = { deny: '거절했습니다', close: '닫았습니다' };
 
-/** 보냈으면 참 */
-async function answer(key: DeviceKey, call: DeviceCall, bundle: RequestBundle, known: boolean): Promise<boolean> {
+type Acted = 'sent' | 'failed' | Choice['kind'];
+
+/** 화면 하나를 묻고 보낸다. `watching` 은 이 화면이 아직 유효한지다. 사용자가 거두면 먼저 끊는다. */
+async function answer(
+  key: DeviceKey,
+  call: DeviceCall,
+  bundle: RequestBundle,
+  { known, moved }: Screen,
+  watching: AbortController,
+): Promise<Acted> {
+  const dismiss = async (kind: Choice['kind']): Promise<Acted> => {
+    // 내가 끝낸 것을 다른 곳에서 끝난 것으로 읽지 않는다.
+    watching.abort();
+    return (await post(call, bundle, kind)).ok ? kind : 'failed';
+  };
   if (!known) {
-    const confirmation = await askConfirmation(root, bundle);
-    if (confirmation.kind !== 'confirm') return dismiss(call, bundle, confirmation.kind);
-    if (!(await post(call, bundle, 'confirm')).ok) return fail();
+    const confirmation = await askConfirmation(root, bundle, moved);
+    if (confirmation.kind !== 'confirm') return dismiss(confirmation.kind);
+    if (!(await post(call, bundle, 'confirm')).ok) return 'failed';
+    // 확인하는 사이에 끝났으면 입력칸을 열지 않는다.
+    if (watching.signal.aborted) return 'failed';
   }
   const input = await askValues(root, bundle);
-  if (input.kind !== 'values') return dismiss(call, bundle, input.kind);
+  if (input.kind !== 'values') return dismiss(input.kind);
   const sealed = await sealAnswer(bundle, input.values, key);
-  if (!(await post(call, bundle, 'answer', JSON.stringify(sealed))).ok) return fail();
-  notice.textContent = '보냈습니다';
-  return true;
+  return (await post(call, bundle, 'answer', JSON.stringify(sealed))).ok ? 'sent' : 'failed';
 }
 
-async function dismiss(call: DeviceCall, bundle: RequestBundle, kind: Choice['kind']): Promise<boolean> {
-  if (!(await post(call, bundle, kind)).ok) return fail();
-  notice.textContent = DONE[kind];
-  return true;
+/** 보는 화면 뒤의 것(다음 화면이나 끝)이 올 때까지. 알 수 없게 되면 undefined. */
+async function watch(call: DeviceCall, bundle: RequestBundle, signal: AbortSignal): Promise<RequestUpdate | undefined> {
+  for (;;) {
+    const response = await call('GET', `${pathOf(bundle)}&wait=1`, '', signal);
+    if (!response.ok) return undefined;
+    const update = RequestUpdate.parse(await response.json());
+    if (update.next || isFinal(update.status)) return update;
+  }
 }
 
-function fail(): boolean {
-  notice.textContent = '보내지 못했습니다';
-  return false;
+/**
+ * 한 요청의 화면을 끝날 때까지 잇는다. 다른 곳에서 끝나면 입력 화면을 바로 닫고 끝 상태를 보인다.
+ * 보내지 못했으면 거짓.
+ */
+async function follow(
+  key: DeviceKey,
+  call: DeviceCall,
+  first: Screen,
+  refused: Set<string>,
+): Promise<boolean> {
+  let screen = first;
+  for (;;) {
+    const bundle = await verified(screen.request, key, call);
+    if (!bundle) {
+      refused.add(screen.request.bundle.requestId);
+      root.replaceChildren();
+      notice.textContent = '요청의 서명을 확인할 수 없습니다';
+      return true;
+    }
+    const watching = new AbortController();
+    const changed = watch(call, bundle, watching.signal).catch(() => undefined);
+    // 알 수 없게 된 것은 끝난 것이 아니다. 입력 화면을 그대로 둔다.
+    const elsewhere = changed.then((update) => (update ? ('elsewhere' as const) : new Promise<never>(() => {})));
+    const acted = await Promise.race([answer(key, call, bundle, screen, watching), elsewhere]);
+    if (acted === 'failed') {
+      watching.abort();
+      notice.textContent = '보내지 못했습니다';
+      return false;
+    }
+    if (acted === 'deny' || acted === 'close') {
+      notice.textContent = DONE[acted];
+      return true;
+    }
+    if (acted === 'sent') notice.textContent = '보냈습니다';
+    else root.replaceChildren();
+
+    const update = await changed;
+    watching.abort();
+    if (!update) return true;
+    if (!update.next) {
+      notice.textContent = STATUS[update.status];
+      return true;
+    }
+    screen = update.next;
+    notice.textContent = '';
+  }
 }
 
 /** 조회를 멈췄다고 적는다. */
@@ -109,7 +185,7 @@ async function run(): Promise<void> {
     // 알림을 다시 알리지 못해도 요청은 보인다.
     if (!resynced) void resync(key).catch(() => {});
     resynced = true;
-    const { requests, knownHosts } = PendingRequests.parse(await response.json());
+    const { requests, knownHosts, moved } = PendingRequests.parse(await response.json());
     const next = requests.find((r) => !refused.has(r.bundle.requestId));
     if (!next) {
       // 보일 수 없는 요청만 남으면 긴 대기가 바로 돌아오므로 여기서 멈춘다.
@@ -119,14 +195,12 @@ async function run(): Promise<void> {
     }
     // 보내지 못한 요청이 다시 보이면 알림을 남겨 둔다.
     if (next.bundle.requestId !== failed) notice.textContent = '';
-    const bundle = await verified(next, key, call);
-    if (bundle) {
-      const sent = await answer(key, call, bundle, knownHosts.includes(new URL(bundle.origin).host));
-      failed = sent ? undefined : bundle.requestId;
-    } else {
-      refused.add(next.bundle.requestId);
-      notice.textContent = '요청의 서명을 확인할 수 없습니다';
-    }
+    const screen = {
+      request: next,
+      known: knownHosts.includes(new URL(next.bundle.origin).host),
+      moved: moved.includes(next.bundle.requestId),
+    };
+    failed = (await follow(key, call, screen, refused)) ? undefined : next.bundle.requestId;
   }
 }
 

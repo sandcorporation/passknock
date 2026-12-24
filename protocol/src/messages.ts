@@ -57,8 +57,22 @@ export const PendingRequests = z.object({
   requests: z.array(SignedRequest),
   /** 위 요청들의 호스트 가운데 휴대폰에서 확인한 적이 있는 것 */
   knownHosts: z.array(z.string()),
+  /** 이어 입력하다가 등록 도메인이 바뀌어 다시 확인해야 하는 요청의 id */
+  moved: z.array(z.string()),
 });
 export type PendingRequests = z.infer<typeof PendingRequests>;
+
+/**
+ * GET /api/requests/:id?screen=… 의 답. `screen` 은 지금 보는 화면의 묶음 임시 키다.
+ * `wait` 를 주면 다음 화면이 오거나 요청이 끝날 때까지 서버가 붙든다.
+ */
+export const RequestUpdate = z.object({
+  v,
+  status: LoginStatus,
+  /** 보는 것과 다른 화면 */
+  next: z.object({ request: SignedRequest, known: z.boolean(), moved: z.boolean() }).optional(),
+});
+export type RequestUpdate = z.infer<typeof RequestUpdate>;
 
 const DeviceInfo = z.object({ id: z.string(), kind: z.enum(['phone', 'extension']), createdAt: z.number() });
 

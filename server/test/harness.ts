@@ -14,6 +14,7 @@ import {
   socketAuthBytes,
   type ExtensionMessage,
   type KeyPair,
+  type RequestBundle,
   type ServerMessage,
 } from '@passknock/protocol';
 import { WebSocket } from 'ws';
@@ -24,6 +25,10 @@ import { Database } from '../src/db.ts';
 import type { LoginState } from '../src/requests.ts';
 
 export const PUBLIC_URL = 'https://passknock.example.com';
+
+/** 휴대폰이 본 화면에 대한 호출 경로 */
+export const screenPath = ({ requestId, ephemeralKey }: RequestBundle, verb = 'answer') =>
+  `/api/requests/${requestId}/${verb}?screen=${ephemeralKey}`;
 
 function fakeClock() {
   let now = 1_800_000_000_000;

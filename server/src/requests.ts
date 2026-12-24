@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isFinal, type LoginStatus, type SealedAnswer, type SignedRequest, type StatusReason } from '@passknock/protocol';
+import { refusedAddress, registrableDomain } from '@passknock/protocol/domain';
 import type { Clock } from './clock.ts';
 
 export const REQUEST_TTL_MS = 10 * 60_000;
@@ -42,15 +43,29 @@ interface LoginRequest extends LoginState {
   /** 답한 휴대폰 */
   phoneId?: string;
   expiresAt: number;
+  /** 휴대폰에 보일 지금 화면. 화면마다 임시 키가 새것이다. */
   signed?: SignedRequest;
   answered: boolean;
+  /** 이어 입력하다가 등록 도메인이 바뀌었는데 휴대폰이 아직 확인하지 않았다 */
+  moved: boolean;
+  /** `wait_login` 이 마지막으로 돌려준 상태 */
+  reported: LoginStatus;
   /** 열려 있으면 만료, 끝났으면 버리기 */
   cancelTimer: () => void;
 }
 
-export type PhoneResult = 'accepted' | 'unknown' | 'duplicate' | 'pc_offline';
+export type PhoneResult = 'accepted' | 'unknown' | 'duplicate' | 'unconfirmed' | 'pc_offline';
+
+/** 휴대폰이 보던 화면 뒤의 것 */
+export interface ScreenUpdate {
+  status: LoginStatus;
+  next?: { request: SignedRequest; moved: boolean };
+}
 
 export const hostOf = (origin: string): string => new URL(origin).host;
+
+const domainOf = (origin: string): string => registrableDomain(new URL(origin).hostname);
+const screenOf = (request: SignedRequest | undefined): string | undefined => request?.bundle.ephemeralKey;
 
 /** 로그인 요청의 수명. 쉬기와 시간당 셈까지 메모리에만 있다. */
 export class LoginRequests {
@@ -90,6 +105,8 @@ export class LoginRequests {
       status: 'pending',
       expiresAt: this.#clock.now() + REQUEST_TTL_MS,
       answered: false,
+      moved: false,
+      reported: 'pending',
       cancelTimer: () => {},
     };
     const extensionId = this.#gateway.connected(pc);
@@ -99,6 +116,8 @@ export class LoginRequests {
 
     // 제한에 막힌 요청은 아무에게도 가지 않는다. 기록에 남기면 되풀이 호출이 앞의 기록을 밀어낸다.
     if (this.#cooling(request.host)) this.#settle(request, 'denied', 'cooldown', false);
+    // `localhost` 를 받는지는 확장의 개발 설정이 정한다.
+    else if (refusedAddress(url, { localhost: true })) this.#settle(request, 'unsupported', 'insecure_address', false);
     else if (!extensionId) this.#end(request, 'pc_offline');
     else if (busy) this.#settle(request, 'failed', 'busy', false);
     else if (this.#recentlyOpened() >= HOURLY_LIMIT) this.#settle(request, 'failed', 'rate_limited', false);
@@ -115,10 +134,14 @@ export class LoginRequests {
     return request?.agentId === agentId ? state(request) : undefined;
   }
 
-  /** 상태가 pending 에서 바뀌거나 시간이 다 되면 그때의 상태를 준다. */
+  /** 지난번에 돌려준 것과 다른 상태가 되거나, 끝났거나, 시간이 다 되면 그때의 상태를 준다. */
   async wait(agentId: string, id: string, timeoutMs: number): Promise<LoginState | undefined> {
-    await this.#until(() => this.get(agentId, id)?.status !== 'pending', timeoutMs);
-    return this.get(agentId, id);
+    const request = this.#requests.get(id);
+    if (request?.agentId !== agentId) return undefined;
+    const seen = request.reported;
+    await this.#until(() => isFinal(request.status) || request.status !== seen, timeoutMs);
+    request.reported = request.status;
+    return state(request);
   }
 
   /** 이미 끝난 요청이면 그 상태를 그대로 준다. */
@@ -129,22 +152,14 @@ export class LoginRequests {
     return state(request);
   }
 
-  /** 요청을 맡은 확장만 서명한 요청을 붙인다. */
+  /** 요청을 맡은 확장만 서명한 요청을 붙인다. 화면마다 하나다. */
   attach(extensionId: string, signed: SignedRequest): void {
     const request = this.#owned(extensionId, signed.bundle.requestId);
     if (!request || signed.signerId !== extensionId) return;
     if (signed.bundle.expiresAt !== request.expiresAt) return;
-    // 다시 올린 요청은 확장이 답을 받지 못했다는 뜻이다.
-    if (request.signed) {
-      request.answered = false;
-    } else {
-      // 이동이 끝난 문서의 출처가 값을 넣는 곳이다. 휴대폰에 묻는 것도 그 호스트다.
-      request.host = URL.parse(signed.bundle.origin)?.host || request.host;
-      if (this.#cooling(request.host)) return this.#end(request, 'denied', 'cooldown');
-      request.signed = signed;
-      // 다시 올린 요청(다음 화면)에는 울리지 않는다.
-      this.#ring();
-    }
+    // 같은 화면을 다시 올린 것은 확장이 답을 받지 못했다는 뜻이다.
+    if (screenOf(request.signed) === screenOf(signed)) request.answered = false;
+    else this.#present(request, signed);
     this.#changed();
   }
 
@@ -181,9 +196,28 @@ export class LoginRequests {
   }
 
   pending(): SignedRequest[] {
-    return [...this.#requests.values()].flatMap((r) =>
-      r.signed && !r.answered && r.status === 'pending' ? [r.signed] : [],
-    );
+    return [...this.#requests.values()].flatMap((r) => (r.signed && !r.answered ? [r.signed] : []));
+  }
+
+  /** 등록 도메인이 바뀌어 다시 확인해야 하는 요청 */
+  moved(): string[] {
+    return [...this.#requests.values()].filter((r) => r.signed && r.moved).map((r) => r.id);
+  }
+
+  /** `screen` 은 휴대폰이 보는 화면의 임시 키다. 모르는 요청이면 undefined. */
+  update(requestId: string, screen: string): ScreenUpdate | undefined {
+    const request = this.#requests.get(requestId);
+    if (!request) return undefined;
+    const { status, signed, moved } = request;
+    return signed && screenOf(signed) !== screen ? { status, next: { request: signed, moved } } : { status };
+  }
+
+  /** 다음 화면이 오거나 요청이 끝날 때까지 */
+  async waitUpdate(requestId: string, screen: string, timeoutMs: number, stop: () => boolean): Promise<void> {
+    await this.#until(() => {
+      const update = this.update(requestId, screen);
+      return stop() || !update || isFinal(update.status) || update.next !== undefined;
+    }, timeoutMs);
   }
 
   /** `stop` 은 기다리는 쪽이 더 기다릴 수 없게 됐는지다. 상태가 바뀔 때마다 본다. */
@@ -192,17 +226,21 @@ export class LoginRequests {
     return this.pending();
   }
 
-  /** 휴대폰에 보인 요청의 호스트 */
-  hostOfRequest(requestId: string): string | undefined {
+  /** 휴대폰이 주소를 확인했다. 확인한 화면이 지금 화면이면 그 호스트를 준다. */
+  confirm(requestId: string, screen: string): string | undefined {
     const request = this.#requests.get(requestId);
-    return request?.signed && request.host;
+    if (!request?.signed || screenOf(request.signed) !== screen) return undefined;
+    request.moved = false;
+    return request.host;
   }
 
   /** 암호문은 확장에 넘기고 버린다. 여기에 담아 두지 않는다. */
-  answer(answer: SealedAnswer, phoneId: string): PhoneResult {
+  answer(answer: SealedAnswer, screen: string, phoneId: string): PhoneResult {
     const request = this.#requests.get(answer.requestId);
     if (!request?.signed || !request.extensionId) return 'unknown';
-    if (request.answered) return 'duplicate';
+    // 앞 화면의 답은 다음 화면에 넘기지 않는다.
+    if (request.answered || screenOf(request.signed) !== screen) return 'duplicate';
+    if (request.moved) return 'unconfirmed';
     // 넘기지 못하면 요청을 그대로 둔다. 확장이 돌아오면 휴대폰에서 다시 보낼 수 있다.
     if (!this.#gateway.answer(request.extensionId, request.id, answer)) return 'pc_offline';
     request.answered = true;
@@ -246,6 +284,27 @@ export class LoginRequests {
   #owned(extensionId: string, requestId: string): LoginRequest | undefined {
     const request = this.#requests.get(requestId);
     return request && request.extensionId === extensionId && !isFinal(request.status) ? request : undefined;
+  }
+
+  /**
+   * 새 화면을 휴대폰에 보인다. 이동이 끝난 문서의 출처가 값을 넣는 곳이라 휴대폰에 묻는 것도 그 호스트다.
+   * 이어 입력은 같은 요청이라 동시 1건에 걸리지 않는다. 등록 도메인이 바뀌면 새로 묻는 것이라 시간당 셈에 든다.
+   */
+  #present(request: LoginRequest, signed: SignedRequest): void {
+    const host = URL.parse(signed.bundle.origin)?.host || request.host;
+    const moved = request.signed !== undefined && domainOf(request.signed.bundle.origin) !== domainOf(signed.bundle.origin);
+    if (this.#cooling(host)) return this.#end(request, 'denied', 'cooldown');
+    if (moved) {
+      if (this.#recentlyOpened() >= HOURLY_LIMIT) return this.#end(request, 'failed', 'rate_limited');
+      this.#opened.push(this.#clock.now());
+    }
+    if (request.signed) request.status = 'needs_code';
+    // 알림은 첫 화면에만 울린다. 이어 입력하는 휴대폰은 화면을 보고 있다.
+    else this.#ring();
+    request.host = host;
+    request.moved ||= moved;
+    request.signed = signed;
+    request.answered = false;
   }
 
   #activeOf(extensionId: string): LoginRequest[] {

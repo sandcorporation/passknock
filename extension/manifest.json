@@ -3,7 +3,7 @@
   "name": "passknock",
   "version": "0.1.0",
   "minimum_chrome_version": "116",
-  "permissions": ["alarms", "tabs", "scripting", "storage"],
+  "permissions": ["alarms", "tabs", "scripting", "storage", "webRequest"],
   "host_permissions": ["<all_urls>"],
   "background": { "service_worker": "background.js", "type": "module" },
   "options_ui": { "page": "options.html", "open_in_tab": true },
