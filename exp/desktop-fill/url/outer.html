@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Login</title>
+    <style>
+      body { font-family: sans-serif; margin: 12px; }
+      input { display: block; margin: 0 0 8px; padding: 4px; width: 280px; }
+      iframe { width: 400px; height: 140px; }
+    </style>
+  </head>
+  <body>
+    <input aria-label="Outer password" type="password" autocomplete="off" />
+    <iframe id="inner" title="Inner"></iframe>
+    <script>
+      const report = (line) => {
+        if (window.chrome?.webview) window.chrome.webview.postMessage(line);
+        else window.desktopHost.report(line);
+      };
+      // 안쪽 프레임이 알린 주소를 적은 뒤에 준비됐다고 알린다.
+      window.addEventListener('message', (event) => {
+        report(event.data);
+        report(JSON.stringify({ type: 'ready', href: location.href }));
+      });
+      document.getElementById('inner').src = new URLSearchParams(location.search).get('inner');
+    </script>
+  </body>
+</html>

@@ -57,17 +57,24 @@ internal sealed class TestApp : IDisposable
 
     public JsonObject? Last(string type)
     {
-        if (!File.Exists(log)) return null;
+        var all = All(type);
+        return all.Count == 0 ? null : all[^1];
+    }
+
+    public List<JsonObject> All(string type)
+    {
+        var found = new List<JsonObject>();
+        if (!File.Exists(log)) return found;
         string text;
         using (var stream = new FileStream(log, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
         using (var reader = new StreamReader(stream))
             text = reader.ReadToEnd();
         var lines = text.Split('\n');
         // 마지막 조각은 아직 쓰는 중일 수 있어 뺀다.
-        for (var i = lines.Length - 2; i >= 0; i--)
+        for (var i = 0; i < lines.Length - 1; i++)
             if (JsonNode.Parse(lines[i]) is JsonObject message && (string?)message["type"] == type)
-                return message;
-        return null;
+                found.Add(message);
+        return found;
     }
 
     public bool WaitLive(string field, int length, int timeoutMs) =>

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Login</title>
+    <style>
+      body { font-family: sans-serif; margin: 12px; }
+      input, button { display: block; margin: 0 0 8px; padding: 4px; width: 280px; }
+    </style>
+  </head>
+  <body>
+    <div id="box">
+      <input aria-label="Password" type="password" autocomplete="off" />
+    </div>
+    <script>
+      const query = new URLSearchParams(location.search);
+      const report = (message) => {
+        const line = JSON.stringify(message);
+        if (window.top !== window) window.parent.postMessage(line, '*');
+        else if (window.chrome?.webview) window.chrome.webview.postMessage(line);
+        else window.desktopHost.report(line);
+      };
+      // 페이지가 문서 주소를 속이려는 경우. 2 는 문서 요소처럼 보이는 id 까지 단다.
+      if (query.get('spoof')) {
+        const box = document.getElementById('box');
+        box.setAttribute('role', 'document');
+        box.setAttribute('aria-label', 'https://label.example.com/');
+        box.setAttribute('aria-valuetext', 'https://valuetext.example.com/login');
+        if (query.get('spoof') === '2') box.id = 'RootWebArea';
+      }
+      if (query.get('go')) {
+        const button = document.createElement('button');
+        button.textContent = 'Go';
+        button.addEventListener('click', () => { location.href = query.get('go'); });
+        document.body.append(button);
+      }
+      report({ type: window.top !== window ? 'frame' : 'ready', href: location.href });
+    </script>
+  </body>
+</html>

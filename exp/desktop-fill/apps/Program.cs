@@ -115,18 +115,28 @@ internal static class Program
                 }
                 Report(message);
             };
-            view.CoreWebView2.Navigate(new Uri(Environment.GetEnvironmentVariable("FILL_PAGE")!).AbsoluteUri);
+            view.CoreWebView2.Navigate(Environment.GetEnvironmentVariable("FILL_URL")
+                ?? new Uri(Environment.GetEnvironmentVariable("FILL_PAGE")!).AbsoluteUri);
         };
         return form;
     }
 
+    // 앞 창 역할. 글 칸이 둘이고 커서는 둘째 칸에 있다.
     private static Forms.Form Cover()
     {
         var form = Window("Cover", 560, 40, 380, 260);
-        var work = new Forms.TextBox { Location = new Drawing.Point(24, 24), Width = 280 };
-        work.TextChanged += (_, _) => Live(work.Text, "");
-        form.Controls.Add(work);
-        form.Shown += (_, _) => Ready(form.Handle, "cover");
+        var first = new Forms.TextBox { Location = new Drawing.Point(24, 24), Width = 280 };
+        var second = new Forms.TextBox { Location = new Drawing.Point(24, 64), Width = 280 };
+        void Report2() => Report(new { type = "live", first = first.Text.Length, second = second.Text.Length });
+        first.TextChanged += (_, _) => Report2();
+        second.TextChanged += (_, _) => Report2();
+        form.Controls.AddRange(new Forms.Control[] { first, second });
+        form.Shown += (_, _) =>
+        {
+            second.Focus();
+            Report2();
+            Ready(form.Handle, "cover");
+        };
         return form;
     }
 }

@@ -1,181 +1,211 @@
-// PC 앱의 로그인 창에 값이 들어가는지 재는 버리는 도구. 인자: <이 폴더> <결과 폴더> <시험 앱 exe>
-// 종료 코드는 시험 자체가 돌지 못했을 때만 1. 앱이 값을 거부한 것은 결과다.
+// PC 앱 로그인 칸에 값이 제대로 들어갔는지 바깥에서 알 수 있는지 재는 버리는 도구.
+// 인자: <이 폴더> <결과 폴더> <시험 앱 exe> <앱> <몫: A|B|URL>
+// 종료 코드는 시험 자체가 돌지 못했을 때만 1. 잘못 가린 것은 결과다.
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using System.Threading.Tasks;
-using Interop.UIAutomationClient;
-using Drawing = System.Drawing;
-using Forms = System.Windows.Forms;
 
-internal enum Outcome { Ok, App, Runner, Unknown }
+internal sealed class FieldResult
+{
+    public string Field { get; set; } = "";
+    public string Step { get; set; } = "넣기";
+    /// <summary>판단하는 코드에 준 기대값.</summary>
+    public string Expected { get; set; } = "";
+    /// <summary>넣으려던 값.</summary>
+    public string Intended { get; set; } = "";
+    /// <summary>제출로 확인한 앱의 실제 값(Electron·WebView2 는 React 상태). 확인 못 하면 null.</summary>
+    public string? Actual { get; set; }
+    /// <summary>실제 값을 UTF-16 단위, 코드 포인트, 보이는 글자로 센 수.</summary>
+    public int[]? Counts { get; set; }
+    public bool AppInFront { get; set; }
+    public Judgement Judgement { get; set; } = new();
+}
+
+internal sealed class Restore
+{
+    public bool AppCameForward { get; set; }
+    /// <summary>0 은 이미 앞, -1 은 실패.</summary>
+    public int Attempt { get; set; }
+    public string How { get; set; } = "";
+    public bool Returned { get; set; }
+    public bool TypedIntoSecond { get; set; }
+    public bool TypedIntoFirst { get; set; }
+}
 
 internal sealed class Trial
 {
     public string App { get; set; } = "";
+    public string Part { get; set; } = "";
+    /// <summary>check | special | same | restore | clear</summary>
+    public string Kind { get; set; } = "";
     public string Method { get; set; } = "";
+    public string Case { get; set; } = "";
     public int Rep { get; set; }
-    public Outcome Outcome { get; set; } = Outcome.Unknown;
+    /// <summary>끝까지 잰 시행. 아니면 「판정 못 함」.</summary>
+    public bool Measured { get; set; }
     public string Reason { get; set; } = "";
-    public string Runtime { get; set; } = "";
-    public string Privilege { get; set; } = "";
-    public string KeyboardLayout { get; set; } = "";
-    public long? FoundMs { get; set; }
-    public int FindAttempts { get; set; }
-    public string Submit { get; set; } = "";
-    /// <summary>방법 A 에서 시험 앱이 앞 창이 된 첫 단계. 끝까지 안 나왔으면 "".</summary>
-    public string? FrontAt { get; set; }
-    public Dictionary<string, string>? ReadBack { get; set; }
-    public Dictionary<string, string> Expected { get; set; } = new();
-    public JsonNode? Received { get; set; }
     public List<string> Notes { get; set; } = new();
+    public List<FieldResult> Fields { get; set; } = new();
+    public Restore? Restore { get; set; }
+    /// <summary>길이가 같은 다른 값: 어느 길로든 원문이 읽히는지.</summary>
+    public Dictionary<string, string>? ReadBack { get; set; }
 
-    public Trial Fail(Outcome outcome, string reason)
+    public Trial Fail(string reason)
     {
-        Outcome = outcome;
+        Measured = false;
         Reason = reason;
         return this;
     }
 }
 
-internal static class Program
+internal static partial class Program
 {
-    private const int Reps = 3;
-    private const string Flag = "--force-renderer-accessibility";
-    private static readonly List<Trial> Trials = new();
+    private const int CheckReps = 10, SameReps = 3, RestoreReps = 10, ClearReps = 10;
+    private const ushort Tab = 0x09, Backspace = 0x08, Control = 0x11, KeyA = 0x41, Enter = 0x0D;
+
+    private static readonly string[] Cases = { "바르게", "빈칸", "한 글자 빠짐", "한 글자 더함" };
+    private static readonly (string Name, string Value)[] Specials =
+    {
+        ("한글 완성형", "비밀번호"),
+        ("한글 NFD", "비밀번호".Normalize(NormalizationForm.FormD)),
+        ("이모지 하나", "\U0001F600"),
+        ("ZWJ 이모지", "\U0001F468\u200D\U0001F469\u200D\U0001F467\u200D\U0001F466"),
+        ("결합 문자", "e\u0301a\u0308o\u0302"),
+    };
+
     private static readonly JsonSerializerOptions Json = new()
     {
         WriteIndented = true,
         Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
-        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+        Converters = { new JsonStringEnumConverter() },
     };
 
+    private static readonly List<Trial> Trials = new();
+    private static readonly List<string> Environment_ = new();
     private static string root = "";
     private static string output = "";
-    private static TestApp cover = null!;
     private static string appsExe = "";
+    private static string part = "";
+    private static string runtime = "";
 
     [STAThread]
     private static int Main(string[] args)
     {
+        Win32.SetProcessDpiAwarenessContext(new IntPtr(-4));
+        // 앞 창을 꾸밀 때 쓰는 도우미. 재는 프로세스가 직접 키를 보내 전경 권한을 얻지 않게 따로 띄운다.
+        if (args[0] == "front") return Win32.BringToFront(new IntPtr(long.Parse(args[1]))) < 0 ? 1 : 0;
+
         root = Path.GetFullPath(args[0]);
         output = Directory.CreateDirectory(args[1]).FullName;
-        var apps = Path.GetFullPath(args[2]);
-        Win32.SetProcessDpiAwarenessContext(new IntPtr(-4));
+        appsExe = Path.GetFullPath(args[2]);
+        part = args[4];
+        var spec = Spec(args[3]);
         // UIA 는 MTA 스레드에서 부른다.
-        return Task.Run(() => Run(apps)).Result;
+        return Task.Run(() => Run(spec)).Result;
     }
 
-    private static AppSpec Electron(string name, string package, params string[] extra) => new(
-        name,
-        Path.Combine(root, "node_modules", package, "dist", "electron.exe"),
-        extra.Append(Path.Combine(root, "electron")).ToArray());
-
-    private static int Run(string apps)
+    private static AppSpec Spec(string key)
     {
-        var screen = Forms.Screen.PrimaryScreen!.Bounds;
-        var environment = new List<string>
+        AppSpec Electron(string name, string package) => new(
+            name,
+            Path.Combine(root, "node_modules", package, "dist", "electron.exe"),
+            new[] { Path.Combine(root, "electron") });
+        return key switch
         {
-            $"OS: {RuntimeInformation.OSDescription}, 이미지 {Environment.GetEnvironmentVariable("ImageOS")} "
-                + Environment.GetEnvironmentVariable("ImageVersion"),
-            $"도구 권한: {Win32.Privilege(Environment.ProcessId)}",
-            $"세션 {Process.GetCurrentProcess().SessionId}, 대화형 {Environment.UserInteractive}, "
-                + $"화면 {screen.Width}x{screen.Height}, 화면 낭독기 표시 {Win32.ScreenReaderFlag()}",
+            "electron" => Electron("Electron", "electron"),
+            "electron33" => Electron("Electron 33 (참고)", "electron-old"),
+            "webview2" => new AppSpec("WebView2", appsExe, new[] { "webview2" }),
+            "winforms" => new AppSpec("WinForms", appsExe, new[] { "winforms" }),
+            "wpf" => new AppSpec("WPF", appsExe, new[] { "wpf" }),
+            "qt" => new AppSpec("Qt", "python", new[] { Path.Combine(root, "qt", "app.py") }),
+            _ => throw new ArgumentException(key),
         };
+    }
+
+    private static int Run(AppSpec spec)
+    {
+        Environment_.Add($"OS: {RuntimeInformation.OSDescription}, 이미지 {Environment.GetEnvironmentVariable("ImageOS")} "
+            + Environment.GetEnvironmentVariable("ImageVersion"));
+        Environment_.Add($"도구 권한: {Win32.Privilege(Environment.ProcessId)}");
         // 러너는 아무 프로그램이나 앞으로 나올 수 있게 돼 있을 수 있다. 사용자 PC 의 윈도우 기본값으로 맞춘다.
         var before = Win32.ForegroundLockTimeout();
         var changed = Win32.SetForegroundLockTimeout(200000);
-        environment.Add($"전경 잠금 시간: 러너 값 {before}ms → 시험 값 {Win32.ForegroundLockTimeout()}ms (설정 {changed})");
+        Environment_.Add($"전경 잠금 시간: 러너 값 {before}ms → 시험 값 {Win32.ForegroundLockTimeout()}ms (설정 {changed})");
+        Environment_.Add($"판단: {Verifier.QuietMs}ms 조용하면 멎음, 한도 {Verifier.LimitMs}ms, Tab 울타리 한도 {Verifier.BarrierLimitMs}ms");
 
-        appsExe = apps;
-        using var coverApp = new TestApp(new AppSpec("cover", apps, new[] { "cover" }), root);
-        if (!coverApp.WaitReady(30000)) throw new InvalidOperationException("가림 창이 뜨지 않음 " + coverApp.Errors);
-        cover = coverApp;
+        if (part == "URL") return RunUrl(spec);
 
-        var electron = Electron("Electron", "electron");
-        var webview = new AppSpec("WebView2", apps, new[] { "webview2" });
-        Measure(new AppSpec("WinForms", apps, new[] { "winforms" }), environment);
-        Measure(electron, environment);
-        Measure(webview, environment);
-        Measure(new AppSpec("WPF", apps, new[] { "wpf" }), environment);
-        Measure(new AppSpec("Qt", "python", new[] { Path.Combine(root, "qt", "app.py") }), environment);
+        var runs = new List<(string Kind, string Case, int Rep)>();
+        if (part == "A")
+            runs.AddRange(Enumerable.Range(1, RestoreReps).Select(rep => ("restore", "바르게", rep)));
+        var checks = Cases.SelectMany(c => Enumerable.Range(1, CheckReps).Select(rep => ("check", c, rep))).ToArray();
+        RandomNumberGenerator.Shuffle<(string, string, int)>(checks);
+        runs.AddRange(checks);
+        runs.AddRange(Specials.Select(s => ("special", s.Name, 1)));
+        runs.AddRange(Enumerable.Range(1, SameReps).Select(rep => ("same", "길이 같고 한 글자 다름", rep)));
+        runs.AddRange(Enumerable.Range(1, ClearReps).Select(rep => ("clear", "비우기", rep)));
 
-        // 되면 더 오래된 메이저 하나를 참고로, 안 되면 접근성을 억지로 켠 것을 참고로 잰다.
-        if (Succeeded("Electron", "A") > 0 || Succeeded("Electron", "B") > 0)
-            Measure(Electron("Electron 33 (참고)", "electron-old"), environment);
-        if (Succeeded("Electron", "A") < Reps || Succeeded("Electron", "B") < Reps)
-            Measure(Electron($"Electron {Flag} (참고)", "electron", Flag), environment);
-        if (Succeeded("WebView2", "A") < Reps || Succeeded("WebView2", "B") < Reps)
-            Measure(webview with
-            {
-                Name = $"WebView2 {Flag} (참고)",
-                Environment = new() { ["WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS"] = Flag },
-            }, environment);
-
-        Measure(new AppSpec("WinForms", apps, new[] { "winforms" }), environment, Hangul);
-        Measure(electron, environment, Hangul);
-        Measure(webview, environment, Hangul);
-
-        // 한 번씩 빠지는 입력을 보려고 방법 B 를 더 돌린다.
-        Measure(electron, environment, Repeat);
-        Measure(webview, environment, Repeat);
-
-        var controls = Trials.Any(t => t.App is "WinForms" or "WPF" && t.Method != "빈 제출" && t.Outcome == Outcome.Ok);
-        var targetsRan = new[] { "Electron", "WebView2" }.All(name =>
-            Trials.Any(t => t.App == name && t.Outcome is Outcome.Ok or Outcome.App));
-        if (!controls) Console.Error.WriteLine("대조 앱이 한 번도 안 됐다: 도구나 러너를 의심한다");
-        if (!targetsRan) Console.Error.WriteLine("Electron 이나 WebView2 를 한 번도 재지 못했다");
-        return controls && targetsRan ? 0 : 1;
-    }
-
-    private static int Succeeded(string app, string method) =>
-        Trials.Count(t => t.App == app && t.Method == method && t.Outcome == Outcome.Ok);
-
-    private const string Hangul = "B(한글 상태)";
-    private const string Repeat = "B(더 10번)";
-
-    private static void Measure(AppSpec spec, List<string> environment, string? only = null)
-    {
-        var runs = new List<(string Method, int Rep)>();
-        if (only == null) runs.Add(("빈 제출", 1));
-        foreach (var method in only == null ? new[] { "A", "B" } : new[] { only })
-            for (var rep = 1; rep <= (method == Repeat ? 10 : Reps); rep++)
-                runs.Add((method, rep));
+        using var cover = part == "A" ? new TestApp(new AppSpec("cover", appsExe, new[] { "cover" }), root) : null;
+        if (cover != null && !cover.WaitReady(30000)) throw new InvalidOperationException("앞 창이 뜨지 않음 " + cover.Errors);
 
         var launchFailures = 0;
-        foreach (var (method, rep) in runs)
+        foreach (var (kind, name, rep) in runs)
         {
-            var trial = new Trial { App = spec.Name, Method = method, Rep = rep };
-            if (launchFailures >= 2) trial.Fail(Outcome.Runner, "앞의 두 번이 뜨지 않아 건너뜀");
-            else Attempt(spec, trial);
+            var trial = new Trial { App = spec.Name, Part = part, Kind = kind, Method = part, Case = name, Rep = rep };
+            if (launchFailures >= 3) trial.Fail("앱이 세 번 뜨지 않아 건너뜀");
+            else
+                Attempt(spec, trial, app =>
+                {
+                    switch (trial.Kind)
+                    {
+                        case "restore": RestoreTrial(app, cover!, trial); break;
+                        case "clear": ClearTrial(app, trial); break;
+                        default: InsertTrial(app, trial); break;
+                    }
+                });
             if (trial.Reason.StartsWith("앱이 뜨지 않음")) launchFailures++;
             Trials.Add(trial);
-            Console.WriteLine($"{trial.App} {trial.Method} #{trial.Rep}: {trial.Outcome} {trial.Reason}");
-            Write(environment);
+            Console.WriteLine($"{trial.App} {trial.Method} {trial.Kind} {trial.Case} #{trial.Rep}: "
+                + (trial.Measured
+                    ? string.Join(" ", trial.Fields.Select(f => $"{f.Step}.{f.Field}={f.Judgement.Verdict}/{f.Judgement.Ms}ms"))
+                    : "판정 못 함 " + trial.Reason));
+            Write();
         }
+        return Trials.Count(t => t.Measured) * 2 >= Trials.Count ? 0 : 1;
     }
 
-    private static void Attempt(AppSpec spec, Trial trial)
+    private static void Attempt(AppSpec spec, Trial trial, Action<TestApp> body)
     {
         TestApp? app = null;
         try
         {
             app = new TestApp(spec, root);
             var running = app;
-            var work = Task.Run(() => Try(running, trial));
-            if (!work.Wait(60000)) trial.Fail(Outcome.Unknown, "60초 안에 끝나지 않음");
+            var work = Task.Run(() =>
+            {
+                if (!running.WaitReady(30000))
+                {
+                    trial.Fail($"앱이 뜨지 않음 ({running.Exit}) {running.Errors.Trim()}");
+                    return;
+                }
+                if (running.Runtime != "") runtime = running.Runtime;
+                body(running);
+            });
+            if (!work.Wait(60000)) trial.Fail("60초 안에 끝나지 않음");
         }
         catch (Exception e)
         {
             var inner = e is AggregateException a ? a.InnerException! : e;
-            trial.Fail(Outcome.Unknown, $"도구 오류 {Uia.Error(inner)} {inner.Message}");
+            trial.Fail($"도구 오류 {Uia.Error(inner)} {inner.Message}");
         }
         finally
         {
@@ -183,140 +213,31 @@ internal static class Program
         }
     }
 
-    private static void Try(TestApp app, Trial trial)
-    {
-        if (!app.WaitReady(30000))
-        {
-            trial.Fail(Outcome.Runner, $"앱이 뜨지 않음 ({app.Exit}) {app.Errors.Trim()}");
-            return;
-        }
-        trial.Runtime = app.Runtime;
-        trial.Privilege = Win32.Privilege(app.Pid);
-        trial.KeyboardLayout = Win32.KeyboardLayoutOf(app.Window);
-
-        var front = trial.Method == "A" ? cover.Window : app.Window;
-        var attempt = Win32.BringToFront(front);
-        if (attempt > 0 && trial.Method != "A") trial.Notes.Add($"앱 창 앞으로 꺼내기 {attempt}번째 시도에 됨");
-        if (attempt < 0)
-        {
-            trial.Fail(Outcome.Runner, $"창을 앞으로 꺼내지 못함 (앞 창 class={Win32.ClassOf(Win32.GetForegroundWindow())})");
-            Screenshot(trial);
-            return;
-        }
-
-        if (trial.Method == "A")
-        {
-            // 사용자가 다른 창에서 막 글자를 친 상태를 만든다.
-            var typed = (int?)cover.Last("live")?["id"] ?? 0;
-            using (var typing = Process.Start(new ProcessStartInfo(appsExe, "type") { UseShellExecute = false })!)
-                typing.WaitForExit(5000);
-            if (!cover.WaitLive("id", typed + 1, 2000))
-            {
-                trial.Fail(Outcome.Runner, "가림 창에 글자가 안 들어감");
-                return;
-            }
-            trial.FrontAt = "";
-            CheckFront(app, trial, "넣기 전");
-        }
-
-        var fields = FindFields(app, trial);
-        if (fields == null)
-        {
-            trial.Fail(Outcome.App, "15초 안에 비밀번호 칸(IsPassword)과 아이디 칸을 못 찾음");
-            File.WriteAllText(Path.Combine(output, $"tree-{Slug(trial)}.txt"), Uia.Dump(app.Window));
-            Screenshot(trial);
-            return;
-        }
-        if (trial.Rep == 1 && trial.Method == "A")
-            File.WriteAllText(Path.Combine(output, $"tree-{Slug(trial)}.txt"), Uia.Dump(app.Window));
-
-        if (trial.Method == "A") CheckFront(app, trial, "칸 찾기");
-        var id = trial.Method == "빈 제출" ? "" : Secret(12);
-        var password = trial.Method == "빈 제출" ? "" : Secret(16);
-        trial.Expected = new() { ["id"] = id, ["pw"] = password };
-
-        if (trial.Method == "A") SetValues(app, trial, fields, id, password);
-        else if (trial.Method == Hangul && !SwitchToHangul(app, trial, fields)) { Screenshot(trial); return; }
-        if (trial.Method is "B" or Hangul or Repeat && !TypeValues(app, trial, fields, id, password)) { Screenshot(trial); return; }
-
-        if (password.Length > 0) trial.ReadBack = Uia.ReadBack(fields.Password, password);
-        if (trial.Method == "A") CheckFront(app, trial, "되읽기");
-        if (trial.Rep == 1) Screenshot(trial);
-        SubmitForm(app, trial, fields);
-        Judge(app, trial, id, password);
-        if (trial.Outcome != Outcome.Ok) Screenshot(trial);
-    }
-
     private static Uia.Fields? FindFields(TestApp app, Trial trial)
     {
         Uia.Fields? fields = null;
-        var watch = Stopwatch.StartNew();
         Wait.Until(() =>
         {
-            trial.FindAttempts++;
             try { fields = Uia.Find(app.Window); }
             catch (COMException e) { trial.Notes.Add("조회 " + Uia.Error(e)); }
-            return fields != null;
+            return fields?.Button != null;
         }, 15000);
-        if (fields != null) trial.FoundMs = watch.ElapsedMilliseconds;
-        return fields;
+        if (fields?.Button == null) trial.Fail("15초 안에 아이디·비밀번호 칸과 단추를 못 찾음");
+        return fields?.Button == null ? null : fields;
     }
 
-    private static void SetValues(TestApp app, Trial trial, Uia.Fields fields, string id, string password)
+    /// <summary>방법 B 는 앱이 앞 창이어야 키를 보낸다.</summary>
+    private static bool Ready(TestApp app, Trial trial)
     {
-        foreach (var (name, element, value) in new[] { ("id", fields.Id, id), ("pw", fields.Password, password) })
-        {
-            try { Uia.SetValue(element, value); }
-            catch (Exception e) { trial.Notes.Add($"SetValue({name}) {Uia.Error(e)} {e.Message}"); }
-            // 앱이 알리는 글자 수로 다음 동작의 때만 잡는다. 안 와도 제출해서 무엇을 받았는지 본다.
-            if (!app.WaitLive(name, value.Length, 2000))
-                trial.Notes.Add($"SetValue({name}) 뒤 2초 안에 앱 상태의 글자 수가 맞지 않음");
-            CheckFront(app, trial, $"SetValue({name})");
-        }
-    }
-
-    private static void CheckFront(TestApp app, Trial trial, string step)
-    {
-        if (trial.FrontAt == "" && Win32.GetForegroundWindow() == app.Window) trial.FrontAt = step;
-    }
-
-    /// <summary>한국어 입력기를 한글 상태로 만들고, 두벌식 r·k 가 한글이 되는지 확인한 뒤 칸을 비운다.</summary>
-    private static bool SwitchToHangul(TestApp app, Trial trial, Uia.Fields fields)
-    {
-        if (!Focus(trial, fields.Id) || Win32.GetForegroundWindow() != app.Window)
-        {
-            trial.Fail(Outcome.Unknown, "아이디 칸에 포커스를 못 줌");
-            return false;
-        }
-        Win32.RequestKorean(app.Window);
-        if (!Wait.Until(() => Win32.KeyboardLayoutOf(app.Window).EndsWith("0412"), 3000))
-        {
-            trial.Fail(Outcome.Runner, "한국어 자판으로 바뀌지 않음 " + Win32.KeyboardLayoutOf(app.Window));
-            return false;
-        }
-        trial.KeyboardLayout = Win32.KeyboardLayoutOf(app.Window);
-        bool Probe()
-        {
-            Win32.Press(0x52);
-            Win32.Press(0x4B);
-            var hangul = Wait.Until(() => Uia.Value(fields.Id).Any(c => c is >= '\u1100' and <= '\uD7A3'), 1000);
-            var seen = Uia.Value(fields.Id);
-            Win32.Chord(0x11, 0x41);
-            Win32.Press(0x08);
-            var cleared = Wait.Until(() => Uia.Value(fields.Id) == "", 1000);
-            trial.Notes.Add($"r·k 를 눌러 '{seen}'" + (cleared ? "" : ", 칸이 안 비워짐"));
-            return hangul && cleared;
-        }
-        if (Probe()) return true;
-        Win32.Press(0x15); // 한/영
-        if (Probe()) return true;
-        trial.Notes.Add(Win32.ForceHangul(app.Window));
-        if (Probe()) return true;
-        trial.Fail(Outcome.Runner, "한글 상태를 만들지 못함");
+        if (trial.Method != "B") return true;
+        var attempt = Win32.BringToFront(app.Window);
+        if (attempt > 0) trial.Notes.Add($"앱 창 앞으로 꺼내기 {attempt}번째 시도에 됨");
+        if (attempt >= 0) return true;
+        trial.Fail($"창을 앞으로 꺼내지 못함 (앞 창 class={Win32.ClassOf(Win32.GetForegroundWindow())})");
         return false;
     }
 
-    private static bool Focus(Trial trial, IUIAutomationElement element)
+    private static bool Focus(Trial trial, Interop.UIAutomationClient.IUIAutomationElement element)
     {
         try { element.SetFocus(); }
         catch (Exception e) { trial.Notes.Add("SetFocus " + Uia.Error(e)); }
@@ -327,79 +248,200 @@ internal static class Program
         return Wait.Until(() => Uia.HasFocus(element), 2000);
     }
 
-    private static bool TypeValues(TestApp app, Trial trial, Uia.Fields fields, string id, string password)
+    /// <summary>한 칸에 넣고(비우고) 판단한다. 판단에는 기대값과 UIA 만 간다.</summary>
+    private static bool Fill(TestApp app, Trial trial, Uia.Fields fields, string field, string value, string expected, string step)
     {
-        foreach (var (name, element, value) in new[] { ("id", fields.Id, id), ("pw", fields.Password, password) })
+        var password = field == "pw";
+        var element = password ? fields.Password : fields.Id;
+        var next = password ? fields.Button! : fields.Password;
+        var clear = step == "비우기";
+        Func<bool>? barrier = null;
+
+        if (trial.Method == "B")
         {
             if (!Focus(trial, element))
             {
-                trial.Fail(Outcome.Unknown, $"{name} 칸에 포커스를 못 줌 (포커스: {Uia.Focused()}), 보내지 않음");
+                trial.Fail($"{field} 칸에 포커스를 못 줌 (포커스: {Uia.Focused()}), 보내지 않음");
                 return false;
             }
             if (Win32.GetForegroundWindow() != app.Window)
             {
-                trial.Fail(Outcome.Runner, "보내기 직전 앞 창이 앱이 아니어서 보내지 않음");
+                trial.Fail("보내기 직전 앞 창이 앱이 아니어서 보내지 않음");
                 return false;
             }
-            Win32.Type(value);
-            if (!app.WaitLive(name, value.Length, 3000))
-                trial.Notes.Add($"{name} 입력 뒤 3초 안에 앱 상태의 글자 수가 맞지 않음");
-            if (Win32.GetForegroundWindow() != app.Window)
+        }
+
+        using var watch = new Watcher(element, password);
+        if (watch.SubscribeError != "") trial.Notes.Add($"{field} 이벤트 등록 실패 {watch.SubscribeError}");
+
+        if (trial.Method == "A")
+        {
+            try { Uia.SetValue(element, value); }
+            catch (Exception e) { trial.Notes.Add($"SetValue({field}) {Uia.Error(e)} {e.Message}"); }
+        }
+        else
+        {
+            if (clear)
             {
-                trial.Fail(Outcome.Unknown, "입력하는 동안 앞 창이 바뀜");
-                return false;
+                Win32.Chord(Control, KeyA);
+                Win32.Press(Backspace);
             }
+            else Win32.Type(value);
+            // Tab 은 넣은 글자 뒤에 같은 입력 줄로 간다. 포커스가 다음 칸에 가면 앱이 앞의 키를 다 처리한 것이다.
+            Win32.Press(Tab);
+            barrier = () => Uia.HasFocus(next);
+        }
+
+        var judgement = Verifier.Judge(watch, expected, barrier);
+        trial.Fields.Add(new FieldResult
+        {
+            Field = field,
+            Step = step,
+            Expected = expected,
+            Intended = value,
+            AppInFront = Win32.GetForegroundWindow() == app.Window,
+            Judgement = judgement,
+        });
+        return true;
+    }
+
+    /// <summary>제출해서 앱의 실제 값을 받아 적는다. 판단을 적은 뒤에만 부른다.</summary>
+    private static bool Confirm(TestApp app, Trial trial, Uia.Fields fields, string step)
+    {
+        var count = app.All("submit").Count;
+        bool Submitted() => Wait.Until(() => app.All("submit").Count > count, 3000);
+        var sent = false;
+        try { sent = Uia.Invoke(fields.Button!) && Submitted(); }
+        catch (Exception e) { trial.Notes.Add("Invoke " + Uia.Error(e)); }
+        if (!sent && Win32.BringToFront(app.Window) >= 0 && Focus(trial, fields.Password))
+        {
+            Win32.Press(Enter);
+            sent = Submitted();
+            trial.Notes.Add(sent ? "Enter 로 제출" : "Enter 도 안 됨");
+        }
+        if (!sent)
+        {
+            trial.Fail("제출이 안 돼 앱의 실제 값을 확인 못 함");
+            return false;
+        }
+        var state = app.Last("submit")!["state"]!;
+        foreach (var result in trial.Fields.Where(f => f.Step == step))
+        {
+            var actual = (string)state[result.Field]!;
+            result.Actual = actual;
+            result.Counts = new[] { actual.Length, actual.EnumerateRunes().Count(), new StringInfo(actual).LengthInTextElements };
         }
         return true;
     }
 
-    private static void SubmitForm(TestApp app, Trial trial, Uia.Fields fields)
+    private static string Without(string value)
     {
-        bool Submitted() => Wait.Until(() => app.Last("submit") != null, 3000);
-
-        if (fields.Button == null) trial.Notes.Add("단추를 못 찾음");
-        else
-        {
-            try
-            {
-                if (!Uia.Invoke(fields.Button)) trial.Notes.Add("단추에 InvokePattern 없음");
-                else if (Submitted()) trial.Submit = "Invoke";
-            }
-            catch (Exception e) { trial.Notes.Add("Invoke " + Uia.Error(e)); }
-        }
-        if (trial.Method == "A") CheckFront(app, trial, "Invoke");
-        if (trial.Submit != "") return;
-
-        if (Win32.BringToFront(app.Window) < 0 || !Focus(trial, fields.Password) || Win32.GetForegroundWindow() != app.Window)
-        {
-            trial.Submit = "Enter 못 보냄";
-            return;
-        }
-        Win32.Press(0x0D);
-        trial.Submit = Submitted() ? "Enter" : "제출 안 됨";
+        var at = RandomNumberGenerator.GetInt32(value.Length);
+        return value.Remove(at, 1);
     }
 
-    private static void Judge(TestApp app, Trial trial, string id, string password)
+    private static string With(string value) =>
+        value.Insert(RandomNumberGenerator.GetInt32(value.Length + 1), Secret(8)[..1]);
+
+    private static string Changed(string value)
     {
-        var received = app.Last("submit");
-        if (received == null)
+        var at = RandomNumberGenerator.GetInt32(value.Length);
+        char other;
+        do other = Secret(8)[0];
+        while (other == value[at]);
+        return value[..at] + other + value[(at + 1)..];
+    }
+
+    private static string Alter(string name, string value) => name switch
+    {
+        "빈칸" => "",
+        "한 글자 빠짐" => Without(value),
+        "한 글자 더함" => With(value),
+        "길이 같고 한 글자 다름" => Changed(value),
+        _ => value,
+    };
+
+    private static void InsertTrial(TestApp app, Trial trial)
+    {
+        var fields = FindFields(app, trial);
+        if (fields == null || !Ready(app, trial)) return;
+
+        var id = Secret(RandomNumberGenerator.GetInt32(8, 21));
+        var password = trial.Kind == "special"
+            ? Specials.First(s => s.Name == trial.Case).Value
+            : Secret(RandomNumberGenerator.GetInt32(8, 33));
+        // 길이 같고 다른 값과 글자 종류 시험은 아이디를 바르게 넣는다.
+        var idValue = trial.Kind == "check" ? Alter(trial.Case, id) : id;
+        var passwordValue = trial.Kind == "special" ? password : Alter(trial.Case, password);
+
+        if (!Fill(app, trial, fields, "id", idValue, id, "넣기")) return;
+        if (!Fill(app, trial, fields, "pw", passwordValue, password, "넣기")) return;
+        if (trial.Kind == "same") trial.ReadBack = Uia.ReadBack(fields.Password, passwordValue);
+        if (Confirm(app, trial, fields, "넣기")) trial.Measured = true;
+    }
+
+    private static void ClearTrial(TestApp app, Trial trial)
+    {
+        var fields = FindFields(app, trial);
+        if (fields == null || !Ready(app, trial)) return;
+
+        var id = Secret(RandomNumberGenerator.GetInt32(8, 21));
+        var password = Secret(RandomNumberGenerator.GetInt32(8, 33));
+        if (!Fill(app, trial, fields, "id", id, id, "넣기")) return;
+        if (!Fill(app, trial, fields, "pw", password, password, "넣기")) return;
+        if (!Confirm(app, trial, fields, "넣기")) return;
+        if (!Fill(app, trial, fields, "id", "", "", "비우기")) return;
+        if (!Fill(app, trial, fields, "pw", "", "", "비우기")) return;
+        if (Confirm(app, trial, fields, "비우기")) trial.Measured = true;
+    }
+
+    private static int CoverLength(TestApp cover, string box) => (int?)cover.Last("live")?[box] ?? 0;
+
+    private static void Run(string file, string arguments)
+    {
+        using var process = Process.Start(new ProcessStartInfo(file, arguments) { UseShellExecute = false })!;
+        process.WaitForExit(10000);
+    }
+
+    private static void RestoreTrial(TestApp app, TestApp cover, Trial trial)
+    {
+        var fields = FindFields(app, trial);
+        if (fields == null) return;
+
+        // 사용자가 다른 창의 둘째 칸에 글을 치던 상태를 만든다.
+        Run(Environment.ProcessPath!, $"front {cover.Window.ToInt64()}");
+        var typed = CoverLength(cover, "second");
+        Run(appsExe, "type");
+        if (Win32.GetForegroundWindow() != cover.Window || !cover.WaitLive("second", typed + 1, 2000))
         {
-            trial.Fail(trial.Submit == "Enter 못 보냄" ? Outcome.Runner : Outcome.App, "앱이 제출을 받지 못함 " + trial.Submit);
+            trial.Fail("앞 창의 둘째 칸에 커서를 두지 못함");
             return;
         }
-        trial.Received = received;
-        string Compare(string source, string key, string expected)
+
+        var previous = Win32.GetForegroundWindow();
+        var id = Secret(RandomNumberGenerator.GetInt32(8, 21));
+        var password = Secret(RandomNumberGenerator.GetInt32(8, 33));
+        if (!Fill(app, trial, fields, "id", id, id, "넣기")) return;
+        if (!Fill(app, trial, fields, "pw", password, password, "넣기")) return;
+        if (!Confirm(app, trial, fields, "넣기")) return;
+
+        var restore = new Restore { AppCameForward = Win32.GetForegroundWindow() == app.Window };
+        restore.Attempt = Win32.BringToFront(previous);
+        restore.How = restore.Attempt switch
         {
-            var value = (string)received[source]![key]!;
-            return value == expected ? "일치" : value.Length == 0 ? "빈 값" : $"다름(길이 {value.Length}/{expected.Length})";
-        }
-        var state = (Id: Compare("state", "id", id), Pw: Compare("state", "pw", password));
-        var dom = (Id: Compare("dom", "id", id), Pw: Compare("dom", "pw", password));
-        if (state is ("일치", "일치")) trial.Outcome = Outcome.Ok;
-        else if (received["keys"] is { } keys)
-            trial.Fail(Outcome.App, $"받은 값이 다름: 상태 id={state.Id} pw={state.Pw}, DOM id={dom.Id} pw={dom.Pw}, "
-                + $"화면이 받은 keydown id={keys["id"]}/{id.Length} pw={keys["pw"]}/{password.Length} 그 밖={keys["other"]}");
-        else trial.Fail(Outcome.App, $"받은 값이 다름: 상태 id={state.Id} pw={state.Pw}, DOM id={dom.Id} pw={dom.Pw}");
+            0 => "이미 앞",
+            1 or 2 => "SetForegroundWindow",
+            3 or 4 => "ALT 누름 + SetForegroundWindow",
+            5 or 6 => "ALT + AttachThreadInput + SetForegroundWindow",
+            _ => "실패",
+        };
+        restore.Returned = Win32.GetForegroundWindow() == previous;
+        var (first, second) = (CoverLength(cover, "first"), CoverLength(cover, "second"));
+        Run(appsExe, "type");
+        restore.TypedIntoSecond = cover.WaitLive("second", second + 1, 2000);
+        restore.TypedIntoFirst = CoverLength(cover, "first") != first;
+        trial.Restore = restore;
+        trial.Measured = true;
     }
 
     private static string Secret(int length)
@@ -418,55 +460,7 @@ internal static class Program
         return new string(array);
     }
 
-    private static string Slug(Trial trial) =>
-        new string($"{trial.App}-{trial.Method}-{trial.Rep}".Select(c => char.IsAsciiLetterOrDigit(c) ? c : '-').ToArray());
-
-    private static void Screenshot(Trial trial)
-    {
-        try
-        {
-            var bounds = Forms.Screen.PrimaryScreen!.Bounds;
-            using var image = new Drawing.Bitmap(bounds.Width, bounds.Height);
-            using (var graphics = Drawing.Graphics.FromImage(image))
-                graphics.CopyFromScreen(bounds.Location, Drawing.Point.Empty, bounds.Size);
-            image.Save(Path.Combine(output, $"screen-{Slug(trial)}.png"), Drawing.Imaging.ImageFormat.Png);
-        }
-        catch (Exception e)
-        {
-            trial.Notes.Add("화면 사진 " + Uia.Error(e));
-        }
-    }
-
-    private static void Write(List<string> environment)
-    {
-        File.WriteAllText(Path.Combine(output, "results.json"), JsonSerializer.Serialize(new { environment, trials = Trials }, Json));
-
-        var text = new StringBuilder("## 환경\n\n");
-        foreach (var line in environment) text.AppendLine("- " + line);
-        foreach (var group in Trials.GroupBy(t => t.App))
-        {
-            var first = group.FirstOrDefault(t => t.Runtime != "");
-            text.AppendLine($"- {group.Key}: {first?.Runtime ?? "뜨지 않음"}, 앱 권한 {first?.Privilege}, 자판 {first?.KeyboardLayout}");
-        }
-
-        text.AppendLine("\n## 결과\n");
-        text.AppendLine("| 앱 | 방법 | 성공 | 앱 거부 / 러너 / 판정 못 함 | 비밀번호 칸을 찾기까지 ms (조회 수) | 제출 | 비밀번호 되읽기 | 앞으로 나옴 | 까닭·비고 |");
-        text.AppendLine("|---|---|---|---|---|---|---|---|---|");
-        foreach (var group in Trials.GroupBy(t => (t.App, t.Method)))
-        {
-            var t = group.ToList();
-            string Join(IEnumerable<string> values) => Cell(string.Join("<br>", values.Where(v => v != "").Distinct()));
-            var readBack = t.Where(x => x.ReadBack != null && x.Outcome == Outcome.Ok)
-                .Select(x => string.Join(", ", x.ReadBack!.Select(p => $"{p.Key}: {p.Value}")));
-            text.AppendLine($"| {group.Key.App} | {group.Key.Method} | {t.Count(x => x.Outcome == Outcome.Ok)}/{t.Count} "
-                + $"| {t.Count(x => x.Outcome == Outcome.App)} / {t.Count(x => x.Outcome == Outcome.Runner)} / {t.Count(x => x.Outcome == Outcome.Unknown)} "
-                + $"| {string.Join(", ", t.Select(x => x.FoundMs is { } ms ? $"{ms} ({x.FindAttempts})" : "-"))} "
-                + $"| {Join(t.Select(x => x.Submit))} | {Join(readBack)} "
-                + $"| {(group.Key.Method == "A" ? $"{t.Count(x => !string.IsNullOrEmpty(x.FrontAt))}/{t.Count} {Join(t.Select(x => x.FrontAt ?? ""))}" : "")} "
-                + $"| {Join(t.Select(x => x.Reason).Concat(t.SelectMany(x => x.Notes)))} |");
-        }
-        File.WriteAllText(Path.Combine(output, "summary.md"), text.ToString());
-    }
-
-    private static string Cell(string value) => value.Replace("|", "\\|").Replace("\r", "").Replace("\n", " ");
+    private static void Write() =>
+        File.WriteAllText(Path.Combine(output, "results.json"),
+            JsonSerializer.Serialize(new { environment = Environment_, part, runtime, trials = Trials }, Json));
 }

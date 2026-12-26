@@ -10,7 +10,7 @@ internal static class Uia
     private const int InvokePattern = 10000, ValuePattern = 10002, TextPattern = 10014, LegacyPattern = 10018;
     private const int ControlTypeProperty = 30003, ButtonType = 50000, EditType = 50004;
 
-    private static readonly IUIAutomation Automation = new CUIAutomation8();
+    public static readonly IUIAutomation Automation = new CUIAutomation8();
 
     public sealed record Fields(IUIAutomationElement Id, IUIAutomationElement Password, IUIAutomationElement? Button);
 
@@ -25,8 +25,8 @@ internal static class Uia
     private static List<IUIAutomationElement> OfType(IntPtr window, int type) =>
         All(window, Automation.CreatePropertyCondition(ControlTypeProperty, type));
 
-    public static IUIAutomationElement? Button(IntPtr window) =>
-        OfType(window, ButtonType).Find(b => b.CurrentName == "Sign in");
+    public static IUIAutomationElement? Button(IntPtr window, string name = "Sign in") =>
+        OfType(window, ButtonType).Find(b => b.CurrentName == name);
 
     public static Fields? Find(IntPtr window)
     {
@@ -118,6 +118,10 @@ internal static class Uia
 
     public static string Value(IUIAutomationElement element) =>
         (element.GetCurrentPattern(ValuePattern) as IUIAutomationValuePattern)?.CurrentValue ?? "";
+
+    /// <summary>TextPattern 의 글 전체. 패턴이 없으면 null.</summary>
+    public static string? Text(IUIAutomationElement element) =>
+        (element.GetCurrentPattern(TextPattern) as IUIAutomationTextPattern)?.DocumentRange.GetText(-1);
 
     public static string Dump(IntPtr window)
     {

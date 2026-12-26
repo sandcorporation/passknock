@@ -23,7 +23,8 @@ app.whenReady().then(() => {
     fs.appendFileSync(process.env.FILL_LOG, `${JSON.stringify(message)}\n`);
   });
 
-  window.loadFile(path.join(__dirname, '..', 'web', 'index.html'));
+  if (process.env.FILL_URL) window.loadURL(process.env.FILL_URL);
+  else window.loadFile(path.join(__dirname, '..', 'web', 'index.html'));
 });
 
 app.on('window-all-closed', () => app.quit());

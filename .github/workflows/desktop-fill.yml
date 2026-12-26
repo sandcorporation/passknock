@@ -13,6 +13,66 @@ concurrency:
 
 jobs:
   measure:
+    name: ${{ matrix.app }} ${{ matrix.part }}
+    runs-on: windows-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        app: [electron, electron33, webview2, qt, wpf, winforms]
+        part: [A, B]
+        include:
+          - { app: electron, part: URL }
+          - { app: electron33, part: URL }
+          - { app: webview2, part: URL }
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: exp/desktop-fill
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: startsWith(matrix.app, 'electron') || matrix.app == 'webview2'
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: React 화면
+        if: startsWith(matrix.app, 'electron') || matrix.app == 'webview2'
+        run: |
+          npm install --no-audit --no-fund
+          npm run build
+      - name: Electron
+        if: startsWith(matrix.app, 'electron')
+        env:
+          PACKAGE: ${{ matrix.app == 'electron33' && 'electron-old' || 'electron' }}
+        run: node "node_modules/$env:PACKAGE/install.js"
+      - name: Qt
+        if: matrix.app == 'qt'
+        run: python -m pip install --disable-pip-version-check PySide6-Essentials==6.12.1
+      - name: 시험 앱과 도구
+        run: |
+          dotnet publish apps -c Release -o out/apps --nologo
+          dotnet publish probe -c Release -o out/probe --nologo
+      - name: 재기
+        timeout-minutes: 8
+        env:
+          APP: ${{ matrix.app }}
+          PART: ${{ matrix.part }}
+        run: ./out/probe/Probe.exe . out/results out/apps/Apps.exe $env:APP $env:PART
+      - name: 요약
+        if: always()
+        shell: bash
+        run: |
+          if [ -f out/results/results.json ]; then python report.py out/results >> "$GITHUB_STEP_SUMMARY"; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: results-${{ matrix.app }}-${{ matrix.part }}
+          path: exp/desktop-fill/out/results
+
+  size:
     runs-on: windows-latest
     timeout-minutes: 10
     defaults:
@@ -23,32 +83,54 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Electron 과 React 화면
+      - name: exe 크기
         run: |
-          npm install --no-audit --no-fund
-          node node_modules/electron/install.js
-          node node_modules/electron-old/install.js
-          npm run build
-      - name: 시험 앱과 도구
-        run: |
-          dotnet publish apps -c Release -o out/apps --nologo
-          dotnet publish probe -c Release -o out/probe --nologo
-      - name: Qt
-        continue-on-error: true
-        run: python -m pip install --disable-pip-version-check PySide6-Essentials==6.12.1
-      - name: 재기
-        timeout-minutes: 7
-        run: ./out/probe/Probe.exe . out/results out/apps/Apps.exe
-      - name: 요약
-        if: always()
-        run: |
-          if (Test-Path out/results/summary.md) { Get-Content out/results/summary.md -Encoding utf8 | Add-Content $env:GITHUB_STEP_SUMMARY -Encoding utf8 }
+          $single = '-p:PublishSingleFile=true'
+          $variants = @(
+            @{ name = '런타임 뺀 것'; key = 'framework'; options = @('--self-contained', 'false', $single) },
+            @{ name = '런타임 넣은 것'; key = 'self'; options = @('--self-contained', 'true', $single, '-p:IncludeNativeLibrariesForSelfExtract=true') },
+            @{ name = '런타임 넣고 압축'; key = 'compressed'; options = @('--self-contained', 'true', $single, '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:EnableCompressionInSingleFile=true') }
+          )
+          New-Item -ItemType Directory -Force out/results | Out-Null
+          $sizes = foreach ($v in $variants) {
+            $options = $v.options
+            dotnet publish filler -c Release -r win-x64 @options -o "out/size/$($v.key)" --nologo | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "publish $($v.key)" }
+            Get-ChildItem "out/size/$($v.key)" | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
+            & "out/size/$($v.key)/Filler.exe" --self-check | Out-Host
+            $check = if ($LASTEXITCODE -eq 0) { '통과' } else { "실패 $LASTEXITCODE" }
+            $others = @(Get-ChildItem "out/size/$($v.key)" | Where-Object Name -ne 'Filler.exe').Count
+            [pscustomobject]@{
+              name = $v.name
+              options = "-c Release -r win-x64 $($options -join ' ')" + $(if ($others) { " (옆 파일 $others 개)" } else { '' })
+              bytes = (Get-Item "out/size/$($v.key)/Filler.exe").Length
+              selfCheck = $check
+            }
+          }
+          ConvertTo-Json @($sizes) | Set-Content out/results/size.json -Encoding utf8
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
+        with:
+          name: results-size
+          path: exp/desktop-fill/out/results
+
+  report:
+    needs: [measure, size]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: results-*
+          path: all
+      - name: 모은 표
+        run: |
+          python3 exp/desktop-fill/report.py all > all/summary.md
+          cat all/summary.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-fill
-          path: exp/desktop-fill/out/results
+          path: all
