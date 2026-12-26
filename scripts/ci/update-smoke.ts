@@ -364,7 +364,7 @@ async function smoke(image: Descriptor): Promise<void> {
   const refused = JSON.parse(run('docker', clientArgs('ask', JSON.stringify(opened.agent)))) as Reply;
   assert.match(refused.state.error ?? '', /server is updating/);
 
-  // 호스트에서 다시 `up` 해도 `updater` 가 띄운 컨테이너를 그대로 둔다.
+  // 호스트에서 다시 `up` 해도 `updater` 가 띄운 컨테이너를 그대로 둔다. containerd 저장소에서는 호스트의 compose 가 옛 판이면 어긋난다(README).
   compose('up', '-d', '--no-build', '--wait', '--wait-timeout', '60');
   assert.equal(containerId('passknock'), third, 'host up recreated passknock');
   assert.deepEqual(others(), before, 'host up recreated another service');

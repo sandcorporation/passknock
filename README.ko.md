@@ -284,6 +284,7 @@ docker compose up -d --wait --remove-orphans
 - 거절한 호스트의 10분 쉬기와 시간당 건수는 서버를 다시 띄우면 처음부터 센다.
 - 자동 갱신은 로그인 요청만 기다린다. 하던 휴대폰·확장 페어링은 끊기니 다시 한다.
 - 자동 갱신에는 되돌리기가 없다. 새 서버가 뜨지 않거나 답하지 않으면 `updater` 는 그대로 두니 손으로 올린다.
+- containerd 이미지 저장소에서 호스트의 Docker Compose(`docker compose version`)가 5.7 보다 낮으면, `updater` 가 서버를 바꾼 뒤 처음 치는 `docker compose up` 이 서버를 한 번 더 다시 띄울 수 있다. 그때 열린 로그인 요청은 끊긴다.
 - 알림은 서버가 푸시 서비스로 직접 나갈 수 있어야 간다. HTTP 프록시는 거치지 않는다.
 - 캡차, 패스키, 다른 출처의 iframe 안 로그인, `sessionStorage` 에만 세션을 두는 사이트는 되지 않는다.
 

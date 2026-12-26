@@ -284,6 +284,7 @@ Send the whole public address to `PASSKNOCK_HOST_PORT`. The proxy must pass the 
 - The 10-minute pause for a denied host and the hourly count start over when the server restarts.
 - Automatic updates wait for login requests only. A phone or extension pairing in progress is cut; start it again.
 - Automatic updates have no rollback. If the new server does not start or does not answer, the updater leaves it alone: update it by hand.
+- With the containerd image store and a Docker Compose older than 5.7 on the host (`docker compose version`), the first `docker compose up` after the updater has replaced the server may recreate it once more. A login request that is open then is lost.
 - Notifications need the server to reach the push service directly. It does not go through an HTTP proxy.
 - Captchas, passkeys, logins inside a cross-origin iframe and sites that keep the session only in `sessionStorage` do not work.
 

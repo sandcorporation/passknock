@@ -161,6 +161,13 @@ jobs:
           sudo systemctl restart docker
           docker load -i "$RUNNER_TEMP/image.tar"
           docker info -f '{{json .DriverStatus}}' | grep -F io.containerd.snapshotter
+          # 이 저장소에서는 compose 판이 다르면 호스트의 `up` 이 `updater` 가 띄운 컨테이너를 다시 만든다. 러너의 것은 옛 판이라 `updater` 이미지의 것을 쓴다.
+          updater=$(grep -oE 'docker:[^ ]+@sha256:[0-9a-f]{64}' docker-compose.auto-update.yml)
+          container=$(docker create "$updater")
+          mkdir -p "$HOME/.docker/cli-plugins"
+          docker cp "$container:/usr/local/libexec/docker/cli-plugins/docker-compose" "$HOME/.docker/cli-plugins/docker-compose"
+          docker rm "$container"
+          docker compose version
       - run: node scripts/ci/update-smoke.ts
         env:
           PASSKNOCK_IMAGE: passknock:ci
