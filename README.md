@@ -209,7 +209,7 @@ The database and notification keys are in the Compose volume `data` (`/data`). T
 
 ### Automatic updates
 
-With `docker-compose.auto-update.yml`, an `updater` service pulls the image every 5 minutes and replaces the `passknock` service when there is a new one. It waits while a login request is open. Only the image is updated; changes to the compose files still take `git pull`. An image pinned to a commit hash tag or a digest in `PASSKNOCK_IMAGE` never changes, so it is not updated: leave `PASSKNOCK_IMAGE` empty or use the `latest` tag.
+With `docker-compose.auto-update.yml`, an `updater` service pulls the image every 5 minutes and replaces the `passknock` service when there is a new one. It compares the contents of the image for your platform, so an image published again with only a new digest is not a new one. It waits while a login request is open. Only the image is updated; changes to the compose files still take `git pull`. An image pinned to a commit hash tag or a digest in `PASSKNOCK_IMAGE` never changes, so it is not updated: leave `PASSKNOCK_IMAGE` empty or use the `latest` tag.
 
 To turn it on, add the file to `COMPOSE_FILE` in `.env`. With Tailscale, append it to the line that is already there.
 
@@ -230,6 +230,8 @@ Then run the three commands above. A server from before automatic updates cannot
 ```bash
 docker compose logs -f updater
 ```
+
+If replacing the server fails, the updater tries the same image again after 10 minutes (two checks, if `PASSKNOCK_UPDATE_INTERVAL` is longer than 5 minutes) and then doubles the wait each time, up to a day. A different image is tried at once. `docker compose restart updater` tries again right away.
 
 To turn it off, remove the file from `COMPOSE_FILE` and run:
 

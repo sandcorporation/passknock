@@ -150,6 +150,20 @@ jobs:
       - run: node scripts/ci/update-smoke.ts
         env:
           PASSKNOCK_IMAGE: passknock:ci
+      # containerd 이미지 저장소에서는 이미지 ID 가 index digest 라 한 번 더 돈다. 저장소가 따로라 이미지를 옮긴다.
+      - name: containerd 이미지 저장소로 바꾸기
+        run: |
+          test "$(docker info -f '{{.Driver}}')" = overlay2
+          docker save -o "$RUNNER_TEMP/image.tar" passknock:ci
+          { sudo cat /etc/docker/daemon.json 2>/dev/null || echo '{}'; } \
+            | jq '.features["containerd-snapshotter"] = true' > "$RUNNER_TEMP/daemon.json"
+          sudo cp "$RUNNER_TEMP/daemon.json" /etc/docker/daemon.json
+          sudo systemctl restart docker
+          docker load -i "$RUNNER_TEMP/image.tar"
+          docker info -f '{{json .DriverStatus}}' | grep -F io.containerd.snapshotter
+      - run: node scripts/ci/update-smoke.ts
+        env:
+          PASSKNOCK_IMAGE: passknock:ci
 
   cancel-image:
     needs: image

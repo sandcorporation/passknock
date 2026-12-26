@@ -209,7 +209,7 @@ DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다. Tailscale 로그�
 
 ### 자동 갱신
 
-`docker-compose.auto-update.yml` 을 겹치면 `updater` 서비스가 5분마다 이미지를 당기고, 새 것이 있으면 `passknock` 서비스를 바꾼다. 열린 로그인 요청이 있는 동안에는 기다린다. 바뀌는 것은 이미지뿐이고 compose 파일의 변경은 여전히 `git pull` 로 받는다. `PASSKNOCK_IMAGE` 를 커밋 해시 태그나 다이제스트로 고정하면 이미지가 바뀌지 않아 갱신되지 않는다. `PASSKNOCK_IMAGE` 를 비우거나 `latest` 태그로 둔다.
+`docker-compose.auto-update.yml` 을 겹치면 `updater` 서비스가 5분마다 이미지를 당기고, 새 것이 있으면 `passknock` 서비스를 바꾼다. 도는 플랫폼의 이미지 내용으로 견주므로 다이제스트만 새로 올라온 이미지는 새 것이 아니다. 열린 로그인 요청이 있는 동안에는 기다린다. 바뀌는 것은 이미지뿐이고 compose 파일의 변경은 여전히 `git pull` 로 받는다. `PASSKNOCK_IMAGE` 를 커밋 해시 태그나 다이제스트로 고정하면 이미지가 바뀌지 않아 갱신되지 않는다. `PASSKNOCK_IMAGE` 를 비우거나 `latest` 태그로 둔다.
 
 켜려면 `.env` 의 `COMPOSE_FILE` 에 그 파일을 더한다. Tailscale 을 쓰면 이미 있는 줄 끝에 붙인다.
 
@@ -230,6 +230,8 @@ COMPOSE_FILE=docker-compose.yml;docker-compose.auto-update.yml
 ```bash
 docker compose logs -f updater
 ```
+
+서버를 바꾸지 못하면 같은 이미지는 10분 뒤에(`PASSKNOCK_UPDATE_INTERVAL` 이 5분보다 길면 두 주기 뒤에) 다시 해 보고, 그 뒤로는 간격을 두 배씩 하루까지 늘린다. 다른 이미지는 바로 해 본다. `docker compose restart updater` 를 치면 바로 다시 해 본다.
 
 끄려면 `COMPOSE_FILE` 에서 그 파일을 빼고 친다.
 

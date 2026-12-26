@@ -10,16 +10,16 @@ AI 에이전트의 로그인을 휴대폰 입력으로 이어 주는 셀프 호�
 | `server/web/` | 휴대폰 웹. `vault`(저장 DB `passknock-saved`·공개키 봉하기, 개인키는 패스키 PRF 로 감쌈)·`remember`(요청 하나의 저장·승인 판단, 떠 있는 지문 창 거두기, 저장값 지우기)·`enroll`(미등록 화면, 서버의 `/auth/options` 를 따른다)·`registration`(모르는 기기 401)·`outdated`(서버의 휴대폰 웹이 새 판이면 다시 열기, 판 값은 `scripts/build.ts` 가 넣는다), `public/`(CSS·manifest·아이콘), `sw.ts`(알림만) |
 | `extension/src/` | `options`(설정·페어링 화면) · `login`(순서·화면마다 새 묶음) · `tabs`(전용 탭) · `settle`(누른 뒤 다음 화면) · `page/`(칸 찾기·입력·막는 것) · `connection`(서버) · `browser`(시험용 경계) |
 | `e2e/` | Playwright Chromium, 시험 로그인 사이트 `site/`. 공격 `attack.spec`(감지기·휴대폰 저장소 검색기 `leaks`, 건수 표 `counts-reporter` → 잡 요약)·거절 `refusals.spec`·버전 `compat.spec`(지금 릴리스는 `release.ts`) |
-| `scripts/` | `build`·`pack-extension`, `ci/`(PR 검사의 계획·판정 `gate.ts`, 공개 저장소 검사, actionlint, 이미지·단일 실행 파일 확인), `test/`(README·환경변수·스토어·워크플로 검사) |
+| `scripts/` | `build`·`pack-extension`, `ci/`(PR 검사의 계획·판정 `gate.ts`, 공개 저장소 검사, actionlint, 이미지·단일 실행 파일 확인), `test/`(README·환경변수·스토어·워크플로·`updater.sh` 검사) |
 | `tailscale/` · `docs/store/` | `docker-compose.tailscale.yml` 의 Funnel 설정 · 스토어 글·개인정보 |
-| `auto-update/` | `docker-compose.auto-update.yml` 의 `updater` 가 도는 셸(설치 폴더를 `/project` 로 읽고, 도는 컨테이너의 compose 라벨로 `passknock` 만 바꾼다) |
+| `auto-update/` | `docker-compose.auto-update.yml` 의 `updater` 가 도는 셸(설치 폴더를 `/project` 로 읽고, 도는 컨테이너의 compose 라벨로 `passknock` 만 바꾼다. 새 이미지인지는 ID 가 아니라 플랫폼 이미지 내용으로 견준다. containerd 저장소의 ID 는 index digest 다) |
 
 ## 명령 (Node 24, `corepack enable` 뒤 `pnpm install`)
 - `pnpm lint` · `pnpm typecheck` · `pnpm test`(단위) · `pnpm e2e`(묶기·지금 릴리스 받기 포함, 도커 필요)
 - `pnpm store:shots` 스토어 그림(`docs/store/images/`)을 다시 찍는다(`e2e/store-shots.ts`, `openssl` 필요. 시험·PR 검사에는 없다)
 - 가짜 OIDC 는 `server/test/fake-oidc.ts`(단위·e2e 공용)
 - `pnpm build` 확장 `extension/dist`, 휴대폰 웹 `server/web/dist`
-- `pnpm pack:extension` `dist/passknock-extension.zip`(스토어에도 내는 것, 버전 `1.0.<커밋 수>`. 스토어 글·개인정보는 `docs/store/`, 권한을 바꾸면 함께) · `scripts/ci/actionlint.sh` · `node scripts/ci/public-check.ts` · `node scripts/ci/sea-smoke.ts`(build 뒤, 단일 실행 파일로 묶어 띄우기) · `scripts/ci/image-smoke.sh`(도커) · `node scripts/ci/update-smoke.ts`(도커, 자동 갱신)
+- `pnpm pack:extension` `dist/passknock-extension.zip`(스토어에도 내는 것, 버전 `1.0.<커밋 수>`. 스토어 글·개인정보는 `docs/store/`, 권한을 바꾸면 함께) · `scripts/ci/actionlint.sh` · `node scripts/ci/public-check.ts` · `node scripts/ci/sea-smoke.ts`(build 뒤, 단일 실행 파일로 묶어 띄우기) · `scripts/ci/image-smoke.sh`(도커) · `node scripts/ci/update-smoke.ts`(도커, 자동 갱신. PR 검사는 overlay2·containerd 저장소에서 한 번씩)
 - compose 는 `.env.example` 의 키. 이미지 안에서도 protocol 은 workspace 링크로 둔다
 - `pnpm start` 환경변수 `PASSKNOCK_PUBLIC_URL`(비면 `PASSKNOCK_TAILSCALE_SOCKET` 에서 읽는다. 겹친 `docker-compose.tailscale.yml` 이 정한다), `PASSKNOCK_DB`, `PASSKNOCK_PORT`(기본 8080), OIDC(선택. 넷이 모두 비면 설치 코드만으로 등록, 하나라도 있으면 넷 다) `PASSKNOCK_OIDC_ISSUER`·`_CLIENT_ID`·`_CLIENT_SECRET`, `PASSKNOCK_ALLOWED_USERS`(쉼표. `@` 가 있으면 확인된 이메일, 없으면 `sub`). 제공자의 redirect URI 는 `<공개 주소>/auth/callback`
 - `passknock prepare-update`(이미지 안, `PASSKNOCK_DB`) 도는 서버에 바꿔도 되는지 묻는다. 0 이면 60초 동안 새 요청을 받지 않고, 3 은 열린 요청, 1 은 답 없음, 2 는 모르는 옛 판. `updater` 의 주기는 `PASSKNOCK_UPDATE_INTERVAL`(초, 기본 300)
