@@ -23,6 +23,7 @@ const PUBLIC_HOSTS = [
   'www.apache.org',
   'nodejs.org',
   'developer.chrome.com',
+  'chromewebstore.google.com',
   'tailscale.com',
   'login.tailscale.com',
   // compose 의 서비스 이름

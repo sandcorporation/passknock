@@ -120,12 +120,13 @@ OIDC 가 없으면 1분에 5번을 넘는 틀린 코드는 잠시 거절하고, 
 
 ## 크롬 확장
 
-1. [passknock-extension.zip](https://github.com/sandcorporation/passknock/releases/latest/download/passknock-extension.zip) 을 받아 계속 둘 폴더에 푼다.
-2. `chrome://extensions` 에서 「개발자 모드」를 켜고 「압축해제된 확장 프로그램을 로드합니다」로 그 폴더를 고른다. AI 가 쓰는 것과 같은 크롬 프로필이어야 로그인이 이어진다.
-3. 확장 아이콘을 눌러 설정을 열고, 서버 주소를 넣고 「페어링」한다. 서버가 `localhost` 일 때만 「개발 설정」을 켠다.
-4. 휴대폰에서 「번호 확인」을 누른다. 두 화면의 번호가 같으면 PC 에서 「같음」, 휴대폰에서 「승인」.
+1. [크롬 웹 스토어](https://chromewebstore.google.com/detail/passknock/liakboinglblimaeiiejgplgmkbfpajo) 에서 passknock 을 추가한다. AI 가 쓰는 것과 같은 크롬 프로필이어야 로그인이 이어진다.
+2. 확장 아이콘을 눌러 설정을 열고, 서버 주소를 넣고 「페어링」한다. 서버가 `localhost` 일 때만 「개발 설정」을 켠다.
+3. 휴대폰에서 「번호 확인」을 누른다. 두 화면의 번호가 같으면 PC 에서 「같음」, 휴대폰에서 「승인」.
 
-확장은 아직 크롬 웹 스토어에 없다. 스토어의 확장은 id 가 달라, zip 에서 옮기면 다시 페어링한다. 스토어 글: [설명](docs/store/listing.md) · [권한](docs/store/permissions.md) · [개인정보](docs/store/privacy.md).
+스토어를 쓸 수 없으면 [passknock-extension.zip](https://github.com/sandcorporation/passknock/releases/latest/download/passknock-extension.zip) 을 계속 둘 폴더에 풀고 `chrome://extensions` 에서 「개발자 모드」를 켜 「압축해제된 확장 프로그램을 로드합니다」로 그 폴더를 고른다.
+
+스토어의 확장은 zip 의 것과 id 가 달라, zip 에서 옮기면 다시 페어링한다. 옮긴 뒤에는 옛 확장을 지운다. [개인정보](docs/store/privacy.md).
 
 ## 에이전트
 
@@ -202,7 +203,7 @@ docker compose pull
 docker compose up -d --wait
 ```
 
-서버를 먼저 올리고 확장을 나중에 올린다. 서버가 확장보다 오래돼 맞출 수 없으면 확장 설정과 AI 가 받는 상태(`server_outdated`)에 나온다. 확장은 새 zip 을 같은 폴더에 풀고 `chrome://extensions` 에서 새로고침한다.
+서버를 먼저 올린다. 서버가 확장보다 오래돼 맞출 수 없으면 확장 설정과 AI 가 받는 상태(`server_outdated`)에 나온다. 스토어의 확장은 크롬이 스스로 갱신한다. zip 으로 깔았으면 서버를 올린 뒤 새 zip 을 같은 폴더에 풀고 `chrome://extensions` 에서 새로고침한다.
 
 DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다. Tailscale 로그인은 볼륨 `tailscale-state` 에 있다.
 

@@ -120,12 +120,13 @@ Without OIDC, more than 5 wrong codes in a minute are refused for a while, and t
 
 ## Chrome extension
 
-1. Download [passknock-extension.zip](https://github.com/sandcorporation/passknock/releases/latest/download/passknock-extension.zip) and unzip it into a folder you will keep.
-2. Open `chrome://extensions`, turn on "Developer mode", choose "Load unpacked" and pick that folder. Use the same Chrome profile your AI uses, so the login carries over.
-3. Click the extension icon to open its settings, enter the server address and press "Pair". Turn on "Developer mode" there only for a `localhost` server.
-4. On the phone, tap "Check number". If both screens show the same number, press "Match" on the PC and "Approve" on the phone.
+1. Add passknock from the [Chrome Web Store](https://chromewebstore.google.com/detail/passknock/liakboinglblimaeiiejgplgmkbfpajo). Use the same Chrome profile your AI uses, so the login carries over.
+2. Click the extension icon to open its settings, enter the server address and press "Pair". Turn on "Developer mode" there only for a `localhost` server.
+3. On the phone, tap "Check number". If both screens show the same number, press "Match" on the PC and "Approve" on the phone.
 
-The extension is not in the Chrome Web Store yet. The store version will have a different id, so moving to it from the zip means pairing again. Store texts: [listing](docs/store/listing.md) · [permissions](docs/store/permissions.md) · [privacy](docs/store/privacy.md).
+If you cannot use the store, unzip [passknock-extension.zip](https://github.com/sandcorporation/passknock/releases/latest/download/passknock-extension.zip) into a folder you will keep, then open `chrome://extensions`, turn on "Developer mode", choose "Load unpacked" and pick that folder.
+
+The store extension has a different id from the zip one, so moving to it from the zip means pairing again. Remove the old extension after you move. [Privacy policy](docs/store/privacy.md).
 
 ## Agent
 
@@ -202,7 +203,7 @@ docker compose pull
 docker compose up -d --wait
 ```
 
-Update the server first and the extension after it. If the server is too old for the extension, the extension settings and the status your AI receives (`server_outdated`) say so. For the extension, unzip the new zip into the same folder and reload it in `chrome://extensions`.
+Update the server first. If the server is too old for the extension, the extension settings and the status your AI receives (`server_outdated`) say so. Chrome updates the store extension by itself. If you installed from the zip, after updating the server unzip the new zip into the same folder and reload it in `chrome://extensions`.
 
 The database and notification keys are in the Compose volume `data` (`/data`). The Tailscale login is in the volume `tailscale-state`.
 
