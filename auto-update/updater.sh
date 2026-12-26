@@ -5,6 +5,11 @@ set -uf
 interval=${PASSKNOCK_UPDATE_INTERVAL:-300}
 trap 'exit 0' TERM INT
 last=
+# 바꾸기가 실패한 이미지와 다시 해 볼 때. 한 번 해 볼 때마다 서버가 60초 동안 새 요청을 거절해, 실패할 때마다
+# 간격을 10분(주기가 길면 두 주기)부터 두 배로 늘린다(하루까지).
+failed=
+delay=0
+retry_at=0
 
 say() {
   echo "$1"
@@ -21,11 +26,22 @@ interruptible() {
 label() { docker inspect --format "{{index .Config.Labels \"com.docker.compose.$2\"}}" "$1" 2>/dev/null | tr '\134' /; }
 
 passknock() {
-  docker ps -q --filter "label=com.docker.compose.project=$project" \
+  docker ps "${1:--q}" --filter "label=com.docker.compose.project=$project" \
     --filter label=com.docker.compose.service=passknock --filter label=com.docker.compose.oneoff=False
 }
 
 image_of() { docker inspect --format '{{.Image}}' "$1"; }
+
+# 도는 플랫폼의 이미지 내용. containerd 저장소의 ID 는 index digest 라 이 내용이 같아도 달라진다.
+content() {
+  docker image inspect --format '{{.Os}}/{{.Architecture}} {{.Created}} {{json .Config}} {{json .RootFS}}' "$1" 2>/dev/null
+}
+
+# 견줄 수 없으면 다르다고 본다. 같다고 잘못 보면 갱신이 영영 멈춘다.
+same_image() {
+  [ "$1" = "$2" ] && return
+  one=$(content "$1") && other=$(content "$2") && [ -n "$one" ] && [ "$one" = "$other" ]
+}
 
 short() { echo "${1#sha256:}" | cut -c1-12; }
 
@@ -52,10 +68,15 @@ check() {
   running=$(image_of "$container")
   latest=$(docker image inspect --format '{{.Id}}' "$image" 2>/dev/null) ||
     { say 'failed: cannot find the pulled image. Run "docker compose config" to check the configuration'; return; }
-  if [ "$latest" = "$running" ]; then
+  if same_image "$running" "$latest"; then
+    failed=
     [ "$last" = 'up to date' ] || say 'up to date'
     return
   fi
+
+  # 실패한 이미지는 때가 될 때까지 서버에 묻지 않는다. 다른 이미지는 바로 해 본다.
+  wanted=$(content "$latest") || wanted=$latest
+  [ "$wanted" != "$failed" ] || [ "$(date +%s)" -ge "$retry_at" ] || return
 
   timeout 15 docker compose "$@" exec -T passknock passknock prepare-update >/dev/null 2>&1 </dev/null
   case $? in
@@ -67,10 +88,26 @@ check() {
 
   # 답을 받자마자 바꾼다. 앞에서 돌리므로 바꾸는 중에 온 멈춤 신호는 다 바꾼 뒤에 받는다.
   if docker compose "$@" up -d --no-deps --no-build --wait --wait-timeout 60 passknock >/dev/null 2>&1 </dev/null &&
-    [ "$(image_of "$(passknock)")" = "$latest" ]; then
+    same_image "$(image_of "$(passknock)")" "$latest"; then
+    failed=
     say "replaced passknock: $(short "$running") -> $(short "$latest")"
+    return
+  fi
+  if [ "$wanted" = "$failed" ]; then
+    delay=$((delay * 2))
   else
-    say 'failed: passknock was not replaced by a healthy container. See "docker compose logs passknock"'
+    # 주기가 길면 두 주기부터 센다. 첫 간격이 주기보다 짧으면 주기마다 해 보게 된다.
+    delay=600
+    [ "$interval" -gt 300 ] 2>/dev/null && delay=$((interval * 2))
+  fi
+  [ "$delay" -le 86400 ] || delay=86400
+  failed=$wanted
+  retry_at=$(($(date +%s) + delay))
+  # 새 이미지로 바뀐 뒤의 실패는 다시 해 보지 않는다. 뜨지 못한 컨테이너는 `ps -q` 에 없어 `-l` 로 찾는다.
+  if same_image "$(image_of "$(passknock -lq)" 2>/dev/null)" "$latest"; then
+    say 'failed: passknock was replaced with the new image but is not healthy. The updater leaves it as it is. See "docker compose logs passknock" and fix it by hand'
+  else
+    say "failed: passknock was not replaced by a healthy container. See \"docker compose logs passknock\". Trying this image again in about $((delay / 60)) minutes. To try now: docker compose restart updater"
   fi
 }
 

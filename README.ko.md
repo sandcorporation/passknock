@@ -203,13 +203,15 @@ docker compose pull
 docker compose up -d --wait
 ```
 
+자동 갱신을 켰고 `git pull` 로 `auto-update/` 가 바뀌었으면 `docker compose restart updater` 도 친다. compose 설정이 그대로면 `docker compose up` 은 `updater` 를 다시 띄우지 않아 바뀌기 전의 스크립트가 계속 돈다.
+
 서버를 먼저 올린다. 서버가 확장보다 오래돼 맞출 수 없으면 확장 설정과 AI 가 받는 상태(`server_outdated`)에 나온다. 스토어의 확장은 크롬이 스스로 갱신한다. zip 으로 깔았으면 서버를 올린 뒤 새 zip 을 같은 폴더에 풀고 `chrome://extensions` 에서 새로고침한다.
 
 DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다. Tailscale 로그인은 볼륨 `tailscale-state` 에 있다.
 
 ### 자동 갱신
 
-`docker-compose.auto-update.yml` 을 겹치면 `updater` 서비스가 5분마다 이미지를 당기고, 새 것이 있으면 `passknock` 서비스를 바꾼다. 열린 로그인 요청이 있는 동안에는 기다린다. 바뀌는 것은 이미지뿐이고 compose 파일의 변경은 여전히 `git pull` 로 받는다. `PASSKNOCK_IMAGE` 를 커밋 해시 태그나 다이제스트로 고정하면 이미지가 바뀌지 않아 갱신되지 않는다. `PASSKNOCK_IMAGE` 를 비우거나 `latest` 태그로 둔다.
+`docker-compose.auto-update.yml` 을 겹치면 `updater` 서비스가 5분마다 이미지를 당기고, 새 것이 있으면 `passknock` 서비스를 바꾼다. 도는 플랫폼의 이미지 내용으로 견주므로 다이제스트만 새로 올라온 이미지는 새 것이 아니다. 열린 로그인 요청이 있는 동안에는 기다린다. 바뀌는 것은 이미지뿐이고 compose 파일의 변경은 여전히 `git pull` 로 받는다. `PASSKNOCK_IMAGE` 를 커밋 해시 태그나 다이제스트로 고정하면 이미지가 바뀌지 않아 갱신되지 않는다. `PASSKNOCK_IMAGE` 를 비우거나 `latest` 태그로 둔다.
 
 켜려면 `.env` 의 `COMPOSE_FILE` 에 그 파일을 더한다. Tailscale 을 쓰면 이미 있는 줄 끝에 붙인다.
 
@@ -230,6 +232,8 @@ COMPOSE_FILE=docker-compose.yml;docker-compose.auto-update.yml
 ```bash
 docker compose logs -f updater
 ```
+
+서버를 바꾸지 못하면 같은 이미지는 10분 뒤에(`PASSKNOCK_UPDATE_INTERVAL` 이 5분보다 길면 두 주기 뒤에) 다시 해 보고, 그 뒤로는 간격을 두 배씩 하루까지 늘린다. 다른 이미지는 바로 해 본다. `docker compose restart updater` 를 치면 바로 다시 해 본다.
 
 끄려면 `COMPOSE_FILE` 에서 그 파일을 빼고 친다.
 
@@ -282,6 +286,7 @@ docker compose up -d --wait --remove-orphans
 - 거절한 호스트의 10분 쉬기와 시간당 건수는 서버를 다시 띄우면 처음부터 센다.
 - 자동 갱신은 로그인 요청만 기다린다. 하던 휴대폰·확장 페어링은 끊기니 다시 한다.
 - 자동 갱신에는 되돌리기가 없다. 새 서버가 뜨지 않거나 답하지 않으면 `updater` 는 그대로 두니 손으로 올린다.
+- containerd 이미지 저장소에서 호스트의 Docker Compose(`docker compose version`)가 5.7 보다 낮으면, `updater` 가 서버를 바꾼 뒤 처음 치는 `docker compose up` 이 서버를 한 번 더 다시 띄울 수 있다. 그때 열린 로그인 요청은 끊긴다.
 - 알림은 서버가 푸시 서비스로 직접 나갈 수 있어야 간다. HTTP 프록시는 거치지 않는다.
 - 캡차, 패스키, 다른 출처의 iframe 안 로그인, `sessionStorage` 에만 세션을 두는 사이트는 되지 않는다.
 

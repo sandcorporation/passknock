@@ -203,13 +203,15 @@ docker compose pull
 docker compose up -d --wait
 ```
 
+If automatic updates are on and `git pull` changed `auto-update/`, also run `docker compose restart updater`. When the compose configuration is unchanged, `docker compose up` does not restart `updater`, so the previous script keeps running.
+
 Update the server first. If the server is too old for the extension, the extension settings and the status your AI receives (`server_outdated`) say so. Chrome updates the store extension by itself. If you installed from the zip, after updating the server unzip the new zip into the same folder and reload it in `chrome://extensions`.
 
 The database and notification keys are in the Compose volume `data` (`/data`). The Tailscale login is in the volume `tailscale-state`.
 
 ### Automatic updates
 
-With `docker-compose.auto-update.yml`, an `updater` service pulls the image every 5 minutes and replaces the `passknock` service when there is a new one. It waits while a login request is open. Only the image is updated; changes to the compose files still take `git pull`. An image pinned to a commit hash tag or a digest in `PASSKNOCK_IMAGE` never changes, so it is not updated: leave `PASSKNOCK_IMAGE` empty or use the `latest` tag.
+With `docker-compose.auto-update.yml`, an `updater` service pulls the image every 5 minutes and replaces the `passknock` service when there is a new one. It compares the contents of the image for your platform, so an image published again with only a new digest is not a new one. It waits while a login request is open. Only the image is updated; changes to the compose files still take `git pull`. An image pinned to a commit hash tag or a digest in `PASSKNOCK_IMAGE` never changes, so it is not updated: leave `PASSKNOCK_IMAGE` empty or use the `latest` tag.
 
 To turn it on, add the file to `COMPOSE_FILE` in `.env`. With Tailscale, append it to the line that is already there.
 
@@ -230,6 +232,8 @@ Then run the three commands above. A server from before automatic updates cannot
 ```bash
 docker compose logs -f updater
 ```
+
+If replacing the server fails, the updater tries the same image again after 10 minutes (two checks, if `PASSKNOCK_UPDATE_INTERVAL` is longer than 5 minutes) and then doubles the wait each time, up to a day. A different image is tried at once. `docker compose restart updater` tries again right away.
 
 To turn it off, remove the file from `COMPOSE_FILE` and run:
 
@@ -282,6 +286,7 @@ Send the whole public address to `PASSKNOCK_HOST_PORT`. The proxy must pass the 
 - The 10-minute pause for a denied host and the hourly count start over when the server restarts.
 - Automatic updates wait for login requests only. A phone or extension pairing in progress is cut; start it again.
 - Automatic updates have no rollback. If the new server does not start or does not answer, the updater leaves it alone: update it by hand.
+- With the containerd image store and a Docker Compose older than 5.7 on the host (`docker compose version`), the first `docker compose up` after the updater has replaced the server may recreate it once more. A login request that is open then is lost.
 - Notifications need the server to reach the push service directly. It does not go through an HTTP proxy.
 - Captchas, passkeys, logins inside a cross-origin iframe and sites that keep the session only in `sessionStorage` do not work.
 
