@@ -203,6 +203,8 @@ docker compose pull
 docker compose up -d --wait
 ```
 
+자동 갱신을 켰고 `git pull` 로 `auto-update/` 가 바뀌었으면 `docker compose restart updater` 도 친다. compose 설정이 그대로면 `docker compose up` 은 `updater` 를 다시 띄우지 않아 바뀌기 전의 스크립트가 계속 돈다.
+
 서버를 먼저 올린다. 서버가 확장보다 오래돼 맞출 수 없으면 확장 설정과 AI 가 받는 상태(`server_outdated`)에 나온다. 스토어의 확장은 크롬이 스스로 갱신한다. zip 으로 깔았으면 서버를 올린 뒤 새 zip 을 같은 폴더에 풀고 `chrome://extensions` 에서 새로고침한다.
 
 DB 와 알림 키는 Compose 볼륨 `data`(`/data`)에 있다. Tailscale 로그인은 볼륨 `tailscale-state` 에 있다.

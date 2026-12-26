@@ -10,18 +10,24 @@ import { describe, expect, it } from 'vitest';
 const script = fileURLToPath(new URL('../../auto-update/updater.sh', import.meta.url));
 
 // 바깥 명령을 셸 함수로 갈아 끼운다. 새 이미지는 있고 `up` 은 늘 실패한다. 서버에 물은 때를 `asked` 에 적는다.
+// `UP_LEAVES` 는 실패한 `up` 이 남긴 새 컨테이너의 상태다(`running`·`stopped`). 비면 도는 컨테이너가 그대로다.
 const FAKES = `
 docker() {
   case "$*" in
     *'compose.project"'*) echo project ;;
     *'config --images'*) echo passknock:latest ;;
+    'ps -q '*) [ -e "$STATE/stopped" ] || echo container ;;
     'ps '*) echo container ;;
-    *'{{.Image}}'*) echo sha256:running ;;
+    *'{{.Image}}'*) if [ -e "$STATE/replaced" ]; then echo sha256:latest; else echo sha256:running; fi ;;
     *'{{.Id}}'*) echo sha256:latest ;;
     'image inspect '*sha256:running) [ -z "$RUNNING_GONE" ] || return 1; echo "content of $RUNNING" ;;
     'image inspect '*sha256:latest) echo "content of latest" ;;
     *prepare-update) read -r now < "$STATE/now"; echo "$now" >> "$STATE/asked" ;;
-    *' up -d '*) return 1 ;;
+    *' up -d '*)
+      [ -z "$UP_LEAVES" ] || : > "$STATE/replaced"
+      [ "$UP_LEAVES" != stopped ] || : > "$STATE/stopped"
+      return 1
+      ;;
   esac
 }
 hostname() { echo updater; }
@@ -56,6 +62,7 @@ function run(times: number[], env: Record<string, string> = {}) {
         TIMES: times.join(' '),
         RUNNING: 'running',
         RUNNING_GONE: '',
+        UP_LEAVES: '',
         ...env,
       },
     });
@@ -87,6 +94,13 @@ describe.skipIf(process.platform === 'win32')('updater.sh', () => {
     const { asked, lines } = run([0, 3600, 7200], { PASSKNOCK_UPDATE_INTERVAL: '3600' });
     expect(asked).toEqual([0, 7200]);
     expect(lines[0]).toContain('in about 120 minutes');
+  });
+
+  it.each(['running', 'stopped'])('새 이미지로 바뀌었지만 healthy 가 아니면(%s) 다시 해 본다고 적지 않는다', (state) => {
+    const { lines } = run([0], { UP_LEAVES: state });
+    expect(lines).toEqual([
+      'failed: passknock was replaced with the new image but is not healthy. The updater leaves it as it is. See "docker compose logs passknock" and fix it by hand',
+    ]);
   });
 
   it('도는 이미지를 찾지 못하면 새 이미지로 본다', () => {

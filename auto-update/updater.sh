@@ -26,7 +26,7 @@ interruptible() {
 label() { docker inspect --format "{{index .Config.Labels \"com.docker.compose.$2\"}}" "$1" 2>/dev/null | tr '\134' /; }
 
 passknock() {
-  docker ps -q --filter "label=com.docker.compose.project=$project" \
+  docker ps "${1:--q}" --filter "label=com.docker.compose.project=$project" \
     --filter label=com.docker.compose.service=passknock --filter label=com.docker.compose.oneoff=False
 }
 
@@ -103,7 +103,12 @@ check() {
   [ "$delay" -le 86400 ] || delay=86400
   failed=$wanted
   retry_at=$(($(date +%s) + delay))
-  say "failed: passknock was not replaced by a healthy container. See \"docker compose logs passknock\". Trying this image again in about $((delay / 60)) minutes. To try now: docker compose restart updater"
+  # 새 이미지로 바뀐 뒤의 실패는 다시 해 보지 않는다. 뜨지 못한 컨테이너는 `ps -q` 에 없어 `-l` 로 찾는다.
+  if same_image "$(image_of "$(passknock -lq)" 2>/dev/null)" "$latest"; then
+    say 'failed: passknock was replaced with the new image but is not healthy. The updater leaves it as it is. See "docker compose logs passknock" and fix it by hand'
+  else
+    say "failed: passknock was not replaced by a healthy container. See \"docker compose logs passknock\". Trying this image again in about $((delay / 60)) minutes. To try now: docker compose restart updater"
+  fi
 }
 
 echo "checking for a new passknock image every $interval seconds"

@@ -203,6 +203,8 @@ docker compose pull
 docker compose up -d --wait
 ```
 
+If automatic updates are on and `git pull` changed `auto-update/`, also run `docker compose restart updater`. When the compose configuration is unchanged, `docker compose up` does not restart `updater`, so the previous script keeps running.
+
 Update the server first. If the server is too old for the extension, the extension settings and the status your AI receives (`server_outdated`) say so. Chrome updates the store extension by itself. If you installed from the zip, after updating the server unzip the new zip into the same folder and reload it in `chrome://extensions`.
 
 The database and notification keys are in the Compose volume `data` (`/data`). The Tailscale login is in the volume `tailscale-state`.
