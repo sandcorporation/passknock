@@ -27,6 +27,12 @@
         box.setAttribute('aria-label', 'https://label.example.com/');
         box.setAttribute('aria-valuetext', 'https://valuetext.example.com/login');
         if (query.get('spoof') === '2') box.id = 'RootWebArea';
+        // 3·4 는 값까지 내는 가짜: 편집 가능한 문서 역할에 거짓 주소를 글로 넣는다. 4 는 읽기 전용이라고도 한다.
+        if (query.get('spoof') === '3' || query.get('spoof') === '4') {
+          box.setAttribute('contenteditable', 'true');
+          box.prepend('https://editable.example.com/login');
+          if (query.get('spoof') === '4') box.setAttribute('aria-readonly', 'true');
+        }
       }
       if (query.get('go')) {
         const button = document.createElement('button');

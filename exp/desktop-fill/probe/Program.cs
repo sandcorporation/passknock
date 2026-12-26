@@ -142,7 +142,7 @@ internal static partial class Program
         Environment_.Add($"전경 잠금 시간: 러너 값 {before}ms → 시험 값 {Win32.ForegroundLockTimeout()}ms (설정 {changed})");
         Environment_.Add($"판단: {Verifier.QuietMs}ms 조용하면 멎음, 한도 {Verifier.LimitMs}ms, Tab 울타리 한도 {Verifier.BarrierLimitMs}ms");
 
-        if (part == "URL") return RunUrl(spec);
+        if (part.StartsWith("URL")) return RunUrl(spec);
 
         var runs = new List<(string Kind, string Case, int Rep)>();
         if (part == "A")

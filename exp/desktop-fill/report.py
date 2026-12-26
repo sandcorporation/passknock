@@ -59,6 +59,11 @@ def timing(values):
     return f"{int(statistics.median(values))} / {max(values)}" if values else "-"
 
 
+def units(value):
+    """판단하는 코드가 세는 길이(UTF-16 단위)."""
+    return len(value.encode("utf-16-le")) // 2
+
+
 def fields_of(trials, kind, step="넣기"):
     for trial in trials:
         if trial["Kind"] == kind and trial["Measured"]:
@@ -191,9 +196,9 @@ def deviations(trials):
             if outcome(field) == "맞게" and field["Actual"] == field["Intended"]:
                 continue
             last = judgement["Changes"][-1]
-            seen = f"가림 {judgement['Mask']}" if field["Field"] == "pw" else f"값 길이 {len(last['Value'] or '')}"
+            seen = f"가림 {judgement['Mask']}" if field["Field"] == "pw" else f"값 길이 {units(last['Value'] or '')}"
             rows.append([trial["App"], trial["Method"], trial["Kind"], trial["Case"], trial["Rep"], field["Step"],
-                         FIELDS[field["Field"]], len(field["Expected"]), len(field["Intended"]), len(field["Actual"]), seen,
+                         FIELDS[field["Field"]], units(field["Expected"]), units(field["Intended"]), units(field["Actual"]), seen,
                          judgement["Verdict"], outcome(field), judgement["Ms"], judgement["Reason"]])
     print(f"\n어긋난 칸: {len(rows)}")
     table("어긋난 시행의 원자료 (판단이 틀렸거나 모름, 또는 앱이 받은 값이 넣으려던 것과 다름)",
@@ -248,8 +253,20 @@ def url_tables(urls):
                 table(f"{trial['App']} {trial['Case']} '{reading['Field']}' 에서 위로 만난 Document 요소 (앱 기록 {reading['Href']})",
                       ["속성", *[f"{i + 1}번째" for i in range(len(documents))]],
                       [[k, *[d.get(k, "") for d in documents]] for k in keys])
+    rows = []
+    for trial in sorted(urls, key=lambda t: (order(t["App"]), t["Case"])):
+        if not trial["Measured"] or not trial["Case"].startswith("속이기"):
+            continue
+        for reading in trial["Readings"]:
+            documents = [a for a in reading["Ancestors"] if a.get("ControlType") == "50030"]
+            values = [d["Value"] for d in documents if d.get("Value")]
+            rows.append([trial["App"], trial["Case"], reading["Url"] or "(빈 값)", documents[0].get("Name", ""),
+                         values[0] if values else "(없음)", "<br>".join(values), reading["Href"],
+                         "예" if values and all(v == reading["Href"] for v in values) else "아니오"])
+    table("속이기", ["앱", "경우", "읽는 방법이 받은 값", "그 요소의 Name", "값이 있는 첫 Document 의 값",
+                  "위로 만난 모든 Document 의 값", "앱 기록", "모든 값이 앱 기록과 같음"], rows)
     rows = [[t["App"], t["OldUrl"], t["NewUrl"], t["NewMs"],
-             "<br>".join(f"{e['ms']}ms fresh={e['fresh']} held={e['held']}" for e in t["Timeline"])]
+             "<br>".join(f"{e['ms']}ms fresh={e['fresh']} held={e['held']}" for e in sorted(t["Timeline"], key=lambda e: e["ms"]))]
             for t in sorted(urls, key=lambda t: order(t["App"])) if t["Case"] == "옮겨 간 직후" and t["Measured"]]
     table("가에서 나로 옮겨 간 직후 (fresh 는 칸을 다시 찾아 읽은 것, held 는 옮기기 전에 잡은 요소)",
           ["앱", "옛 주소", "새 주소", "새 주소가 읽힌 ms", "바뀐 순서"], rows)

@@ -19,12 +19,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [electron, electron33, webview2, qt, wpf, winforms]
-        part: [A, B]
-        include:
-          - { app: electron, part: URL }
-          - { app: electron33, part: URL }
-          - { app: webview2, part: URL }
+        app: [electron, electron33, webview2]
+        part: [URL2]
     defaults:
       run:
         shell: pwsh
@@ -72,49 +68,8 @@ jobs:
           name: results-${{ matrix.app }}-${{ matrix.part }}
           path: exp/desktop-fill/out/results
 
-  size:
-    runs-on: windows-latest
-    timeout-minutes: 10
-    defaults:
-      run:
-        shell: pwsh
-        working-directory: exp/desktop-fill
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: exe 크기
-        run: |
-          $single = '-p:PublishSingleFile=true'
-          $variants = @(
-            @{ name = '런타임 뺀 것'; key = 'framework'; options = @('--self-contained', 'false', $single) },
-            @{ name = '런타임 넣은 것'; key = 'self'; options = @('--self-contained', 'true', $single, '-p:IncludeNativeLibrariesForSelfExtract=true') },
-            @{ name = '런타임 넣고 압축'; key = 'compressed'; options = @('--self-contained', 'true', $single, '-p:IncludeNativeLibrariesForSelfExtract=true', '-p:EnableCompressionInSingleFile=true') }
-          )
-          New-Item -ItemType Directory -Force out/results | Out-Null
-          $sizes = foreach ($v in $variants) {
-            $options = $v.options
-            dotnet publish filler -c Release -r win-x64 @options -o "out/size/$($v.key)" --nologo | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "publish $($v.key)" }
-            Get-ChildItem "out/size/$($v.key)" | ForEach-Object { Write-Host "$($_.Name) $($_.Length)" }
-            & "out/size/$($v.key)/Filler.exe" --self-check | Out-Host
-            $check = if ($LASTEXITCODE -eq 0) { '통과' } else { "실패 $LASTEXITCODE" }
-            $others = @(Get-ChildItem "out/size/$($v.key)" | Where-Object Name -ne 'Filler.exe').Count
-            [pscustomobject]@{
-              name = $v.name
-              options = "-c Release -r win-x64 $($options -join ' ')" + $(if ($others) { " (옆 파일 $others 개)" } else { '' })
-              bytes = (Get-Item "out/size/$($v.key)/Filler.exe").Length
-              selfCheck = $check
-            }
-          }
-          ConvertTo-Json @($sizes) | Set-Content out/results/size.json -Encoding utf8
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: results-size
-          path: exp/desktop-fill/out/results
-
   report:
-    needs: [measure, size]
+    needs: [measure]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

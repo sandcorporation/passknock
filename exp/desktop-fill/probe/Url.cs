@@ -75,6 +75,13 @@ internal static partial class Program
         runs.Add(("속이기 1", 1, $"{local}?spoof=1", 1));
         runs.Add(("속이기 2 (id=RootWebArea)", 1, $"{local}?spoof=2", 1));
         runs.Add(("옮겨 간 직후", 1, $"{file}?go={Uri.EscapeDataString($"{local}?case=moved")}", 1));
+        // 첫 실행 뒤에 더한 것. 앞의 것은 다시 재지 않고 이것만 돈다.
+        if (part == "URL2")
+        {
+            runs.Clear();
+            runs.Add(("속이기 3 (contenteditable)", 1, $"{local}?spoof=3", 1));
+            runs.Add(("속이기 4 (contenteditable+aria-readonly)", 1, $"{local}?spoof=4", 1));
+        }
 
         foreach (var (name, rep, url, count) in runs)
         {
